@@ -1,0 +1,139 @@
+# Target readiness rules.
+# Premium v2: features unavailable or replaced in v2, from
+# https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
+# verdictIfUsed: what it means for a Premium v2 move when the feature is in use.
+
+- id: RDY-MULTIREGION
+  area: Readiness
+  feature: Multi-region deployment
+  title: Multi-region deployment in use
+  severity: medium
+  verdictIfUsed: workaround
+  recommendation: Premium v2 has no multi-region deployment. Deploy one Premium v2 instance per region behind Azure Front Door or Traffic Manager.
+  learnUrl: https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
+
+- id: RDY-SHGW
+  area: Readiness
+  feature: Self-hosted gateway
+  title: Self-hosted gateway in use
+  severity: high
+  verdictIfUsed: blocker
+  recommendation: Self-hosted gateway is not available in v2 tiers. Keep these workloads on classic or redesign their hosting.
+  learnUrl: https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
+
+- id: RDY-GIT
+  area: Readiness
+  feature: Git configuration
+  title: Git configuration in use
+  severity: medium
+  verdictIfUsed: workaround
+  recommendation: Git configuration is not available in v2 tiers. Use APIOps or IaC pipelines instead.
+  learnUrl: https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
+
+- id: RDY-EVENTGRID
+  area: Readiness
+  feature: Event Grid events
+  title: Event Grid events in use
+  severity: medium
+  verdictIfUsed: workaround
+  recommendation: Sending events to Event Grid is not available in v2 tiers. Use Azure Monitor alerts or activity logs instead.
+  learnUrl: https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
+
+- id: RDY-CIPHERS
+  area: Readiness
+  feature: Cipher and protocol configuration
+  title: Custom cipher or protocol settings in use
+  severity: medium
+  verdictIfUsed: workaround
+  recommendation: Cipher configuration is not available in v2 tiers. Confirm all clients support the v2 default TLS settings.
+  learnUrl: https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
+
+- id: RDY-RENEGOTIATE
+  area: Readiness
+  feature: Client certificate renegotiation
+  title: Client certificate renegotiation in use
+  severity: high
+  verdictIfUsed: blocker
+  recommendation: Client certificate renegotiation is not available in v2 tiers. Clients must present certificates without renegotiation; test before moving.
+  learnUrl: https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
+
+- id: RDY-MANAGEDCERT
+  area: Readiness
+  feature: Free managed TLS certificate
+  title: Free managed TLS certificate in use
+  severity: medium
+  verdictIfUsed: workaround
+  recommendation: Free managed certificates are not available in v2 tiers. Use a Key Vault certificate for custom domains.
+  learnUrl: https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
+
+- id: RDY-CACERTS
+  area: Readiness
+  feature: CA certificates in the global list
+  title: CA certificates managed in the global list
+  severity: medium
+  verdictIfUsed: workaround
+  recommendation: In v2 tiers, reference CA certificates in the backend entity instead of the global list.
+  learnUrl: https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
+
+- id: RDY-VNET
+  area: Readiness
+  feature: Virtual network
+  title: Virtual network in use
+  severity: medium
+  verdictIfUsed: workaround
+  recommendation: Premium v2 VNet injection needs its own dedicated, delegated subnet (minimum /27). Plan the address space and network rules for side-by-side migration.
+  learnUrl: https://learn.microsoft.com/azure/api-management/inject-vnet-v2
+
+- id: RDY-BACKUP
+  area: Readiness
+  feature: Backup and restore
+  title: Backup and restore
+  severity: info
+  verdictIfUsed: workaround
+  recommendation: Backup and restore is not available in v2 tiers. Use APIOps or IaC to recreate configuration.
+  learnUrl: https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
+
+- id: RDY-ANALYTICS
+  area: Readiness
+  feature: Built-in analytics
+  title: Built-in analytics
+  severity: info
+  verdictIfUsed: workaround
+  recommendation: v2 tiers replace built-in analytics with the Azure Monitor-based dashboard, which needs diagnostic settings.
+  learnUrl: https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
+
+- id: RDY-PORTAL
+  area: Readiness
+  feature: Developer portal reports and custom widgets
+  title: Developer portal reports or custom widgets
+  severity: info
+  verdictIfUsed: workaround
+  recommendation: Reports and custom HTML or custom widgets are not available in the v2 developer portal.
+  learnUrl: https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
+
+- id: RDY-WORKSPACES
+  area: Readiness
+  feature: Workspaces
+  title: Workspaces in use
+  severity: info
+  verdictIfUsed: ok
+  recommendation: Workspaces are supported in v2 tiers. Note MCP server features are not supported inside workspaces.
+  learnUrl: https://learn.microsoft.com/azure/api-management/workspaces-overview
+
+- id: RDY-AIGW-REGION
+  area: Readiness
+  feature: Azure AI Gateway availability
+  title: Azure AI Gateway not offered in this region
+  severity: info
+  verdictIfUsed: blocker
+  recommendation: Keep AI workloads on API Management (classic hardened or Premium v2) until Azure AI Gateway is offered in your region.
+  learnUrl: https://aka.ms/aigateway/docs
+
+- id: RDY-AIGW-FIT
+  area: Readiness
+  feature: Azure AI Gateway fit
+  title: AI workloads are candidates for Azure AI Gateway
+  severity: info
+  verdictIfUsed: ok
+  recommendation: Assess these AI workloads with Microsoft's migrate-apim tool (Azure AI Gateway plugin) for a detailed move plan.
+  learnUrl: https://github.com/Azure/aigateway

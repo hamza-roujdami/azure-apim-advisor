@@ -1,0 +1,34 @@
+# Access the customer grants
+
+All roles are **read-only**. With these roles the tool *cannot* read secrets even by mistake:
+listing named-value secrets or subscription keys needs `listValue` / `listSecrets` actions that
+reader roles do not include.
+
+## Minimum
+
+| Role | Scope | Used for |
+| --- | --- | --- |
+| Reader | Each APIM resource group | Inventory, configuration, policies, metrics, diagnostic settings |
+| Reader | The VNet resource group (if APIM is VNet-injected) | Subnet size and NSG |
+| Log Analytics Reader | Workspace that receives APIM logs | Usage (requests, latency, errors, tokens) |
+
+`API Management Service Reader Role` on each instance can replace Reader on the APIM resource
+group for the API Management reads; metrics then need `Monitoring Reader` on each instance.
+
+## Optional
+
+| Role | Scope | Adds |
+| --- | --- | --- |
+| Reader | Subscription | Defender for APIs status, Azure AI Gateway region availability |
+
+Without it, those checks show `unknown`; the run continues.
+
+## Who runs it
+
+- **The customer's platform team** in Azure Cloud Shell (recommended: data never leaves their tenant), or
+- **you**, as a guest user with the roles above.
+
+## Status
+
+The lab run used an account with broader rights. A run with Reader-only rights has not been
+validated yet; please report any check that shows `skipped` with a permission error.

@@ -1,0 +1,231 @@
+"""Fictional ARM responses for two instances, served by a fake read-only client.
+
+All names are fictional (Contoso). Used by tests only.
+"""
+
+from __future__ import annotations
+
+from assess.azure import AccessError
+
+SUB = "00000000-0000-0000-0000-000000000000"
+
+
+def rid(name: str, rg: str) -> str:
+    return f"/subscriptions/{SUB}/resourceGroups/{rg}/providers/Microsoft.ApiManagement/service/{name}"
+
+
+def _policy(xml: str) -> dict:
+    return {"properties": {"value": xml}}
+
+
+def instance(name: str, rg: str, env: str) -> dict[str, dict]:
+    r = rid(name, rg)
+    dev = env == "dev"
+    ws = f"/subscriptions/{SUB}/resourceGroups/{rg}/providers/Microsoft.OperationalInsights/workspaces/law-contoso"
+    d: dict[str, dict] = {
+        r: {
+            "name": name,
+            "location": "Sweden Central",
+            "sku": {"name": "Developer" if dev else "Premium", "capacity": 1},
+            "zones": [] if dev else ["1", "2"],
+            "identity": {"type": "None" if dev else "SystemAssigned"},
+            "properties": {
+                "platformVersion": "stv2",
+                "developerPortalStatus": "Disabled",  # classic tiers report this, but it only applies to v2
+                "virtualNetworkType": "None" if dev else "Internal",
+                "virtualNetworkConfiguration": {}
+                if dev
+                else {
+                    "subnetResourceId": f"/subscriptions/{SUB}/resourceGroups/{rg}/providers/Microsoft.Network/virtualNetworks/vnet/subnets/apim"
+                },
+                "publicNetworkAccess": "Enabled",
+                "customProperties": {
+                    "Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Protocols.Tls10": "True" if dev else "False",
+                    "Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Ciphers.TripleDes168": "True" if dev else "False",
+                },
+                "certificates": [{"storeName": "Root"}] if dev else [],
+                "hostnameConfigurations": [{"type": "Proxy", "hostName": f"{name}.azure-api.net"}],
+                "additionalLocations": [] if dev else [{"location": "North Europe"}],
+            },
+        },
+        f"/subscriptions/{SUB}/resourceGroups/{rg}/providers/Microsoft.Network/virtualNetworks/vnet/subnets/apim": {
+            "properties": {"addressPrefix": "10.0.1.0/28", "networkSecurityGroup": {"id": "x"}}
+        },
+        f"{r}/providers/Microsoft.Insights/diagnosticSettings": {
+            "value": []
+            if dev
+            else [
+                {
+                    "name": "to-law",
+                    "properties": {
+                        "workspaceId": ws,
+                        "logAnalyticsDestinationType": "Dedicated",
+                        "logs": [{"category": "GatewayLogs", "enabled": True}],
+                    },
+                }
+            ]
+        },
+        f"/subscriptions/{SUB}/providers/Microsoft.Security/pricings/Api": {"properties": {"pricingTier": "Free"}},
+        f"{r}/providers/Microsoft.EventGrid/eventSubscriptions": {"value": []},
+        f"{r}/tenant/configuration/syncState": {"properties": {"commitId": None}},
+        f"{r}/policies/policy": _policy("<policies><inbound><base /></inbound></policies>"),
+        f"{r}/policyFragments": {"value": [{"name": "ai-guard"}]},
+        f"{r}/policyFragments/ai-guard": _policy(
+            '<fragment><llm-emit-token-metric namespace="llm"><dimension name="API ID" /></llm-emit-token-metric></fragment>'
+        ),
+        f"{r}/backends": {
+            "value": [
+                {
+                    "name": "chat-openai-endpoint",
+                    "properties": {
+                        "url": "https://contoso-ai.openai.azure.com/openai",
+                        "credentials": {"header": {"api-key": ["sk-contosofakekey1234567890abcdef" if dev else "{{chat-key}}"]}},
+                    },
+                },
+                {"name": "partner-llm", "properties": {"url": "https://api.compass.example.com/v1"}},
+            ]
+        },
+        f"{r}/namedValues": {
+            "value": [
+                {
+                    "name": "partner-key",
+                    "properties": {
+                        "displayName": "partner-key",
+                        "secret": False,
+                        "value": "Zm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFy" if dev else "public-value",
+                    },
+                },
+                {
+                    "name": "chat-key",
+                    "properties": {
+                        "displayName": "chat-key",
+                        "secret": True,
+                        "keyVault": {} if dev else {"secretIdentifier": "https://kv/secrets/x", "lastStatus": {"code": "Success"}},
+                    },
+                },
+            ]
+        },
+        f"{r}/apis": {
+            "value": [
+                {"name": "chat", "properties": {"displayName": "Chat", "path": "chat", "type": "http", "subscriptionRequired": True}},
+                {
+                    "name": "orders",
+                    "properties": {
+                        "displayName": "Orders",
+                        "path": "orders",
+                        "serviceUrl": "https://orders.contoso.example",
+                        "subscriptionRequired": True,
+                    },
+                },
+                {
+                    "name": "orders-mcp",
+                    "properties": {"displayName": "Orders MCP", "path": "orders-mcp", "type": "mcp", "subscriptionRequired": True},
+                },
+                {"name": "public-status", "properties": {"displayName": "Status", "path": "status", "subscriptionRequired": False}},
+            ]
+            + ([] if dev else [{"name": "prod-only", "properties": {"displayName": "Prod only", "path": "p"}}])
+        },
+        f"{r}/apis/chat/policies/policy": _policy(
+            '<policies><inbound><base /><set-backend-service backend-id="chat-openai-endpoint" />'
+            + (
+                '<set-header name="api-key" exists-action="override"><value>sk-literalfake0987654321zyxwvu</value></set-header>'
+                if dev
+                else '<validate-azure-ad-token tenant-id="{{tenant}}" /><llm-token-limit counter-key="@(context.Subscription.Id)" tokens-per-minute="1000" /><include-fragment fragment-id="ai-guard" />'
+            )
+            + "</inbound></policies>"
+        ),
+        f"{r}/apis/chat/operations": {
+            "value": [{"name": "completions", "properties": {"method": "POST", "urlTemplate": "/deployments/{d}/chat/completions"}}]
+        },
+        f"{r}/apis/orders/operations": {"value": [{"name": "list", "properties": {"method": "GET", "urlTemplate": "/orders"}}]},
+        f"{r}/apis/orders-mcp/policies/policy": _policy(
+            '<policies><outbound><set-variable name="b" value="@(context.Response.Body.As&lt;string&gt;())" /></outbound></policies>'
+            if dev
+            else ""
+        ),
+        f"{r}/products": {
+            "value": [
+                {
+                    "name": "starter",
+                    "properties": {
+                        "displayName": "Starter",
+                        "state": "published",
+                        "subscriptionRequired": True,
+                        "approvalRequired": not dev,
+                    },
+                }
+            ]
+        },
+        f"{r}/products/starter/apis": {"value": [{"name": "orders"}, {"name": "chat"}]},
+        f"{r}/subscriptions": {
+            "value": [
+                {"name": "master", "properties": {"scope": f"{r}/", "state": "active"}},
+                {"name": "all-access", "properties": {"displayName": "All access", "scope": f"{r}/apis", "state": "active"}},
+                {
+                    "name": "team-a",
+                    "properties": {"displayName": "Team A", "scope": f"{r}/products/starter", "state": "active", "ownerId": "/users/1"},
+                },
+            ]
+        },
+        f"{r}/loggers": {"value": []},
+        f"{r}/diagnostics": {
+            "value": [
+                {
+                    "name": "azuremonitor" if dev else "applicationinsights",
+                    "properties": {"frontend": {"response": {"body": {"bytes": 1024 if dev else 0}}}},
+                }
+            ]
+        },
+        f"{r}/gateways": {"value": [{"name": "factory-gw"}] if dev else []},
+        f"{r}/gateways/factory-gw/apis": {"value": [{"name": "orders"}]},
+        f"{r}/portalsettings/signup": {"properties": {"enabled": dev}},
+        f"/subscriptions/{SUB}/providers/Microsoft.ApiManagement": {
+            "resourceTypes": [{"resourceType": "aigateways", "locations": ["East US 2"]}]
+        },
+        ws: {"properties": {"customerId": "11111111-1111-1111-1111-111111111111"}},
+        f"{r}/providers/Microsoft.Insights/metrics": {
+            "value": [{"name": {"value": "Capacity"}, "timeseries": [{"data": [{"average": 40, "maximum": 85}]}]}]
+        },
+    }
+    return d
+
+
+class FakeAzure:
+    """Same interface as ReadOnlyAzure; serves fixtures. Records every call."""
+
+    data: dict[str, dict] = {}
+
+    def __init__(self, subscription_id=None):
+        self.calls = 0
+        self.log: list[str] = []
+
+    def get(self, path, api_version, params=None):
+        self.calls += 1
+        self.log.append(path)
+        if path in self.data:
+            return self.data[path]
+        raise AccessError(404, path)
+
+    def list(self, path, api_version, params=None):
+        return list(self.get(path, api_version, params).get("value", []))
+
+    def kql(self, customer_id, query, timespan):
+        self.calls += 1
+        if "summarize requests=count(), p50Ms" in query:
+            return [{"requests": 1000, "p50Ms": 40, "p95Ms": 300, "e4xx": 80, "e5xx": 2, "r429": 50}]
+        if "by ModelName" in query:
+            return [
+                {
+                    "ModelName": "gpt-4.1-mini",
+                    "DeploymentName": "gpt-4.1-mini",
+                    "promptTokens": 900,
+                    "completionTokens": 300,
+                    "totalTokens": 1200,
+                    "calls": 12,
+                }
+            ]
+        return []
+
+
+def all_fixtures() -> dict[str, dict]:
+    return {**instance("apim-contoso-dev", "rg-dev", "dev"), **instance("apim-contoso-prod", "rg-prod", "prod")}

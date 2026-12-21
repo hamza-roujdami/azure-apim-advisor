@@ -1,0 +1,21 @@
+# Copy to config/instances.yaml (git-ignored) and replace the fictional values.
+instances:
+  - name: apim-contoso-dev
+    environment: dev
+    subscriptionId: 00000000-0000-0000-0000-000000000000
+    resourceGroup: rg-apim-dev
+    logAnalyticsWorkspaceId: ""   # optional; found from diagnostic settings when empty
+  - name: apim-contoso-uat
+    environment: uat
+    subscriptionId: 00000000-0000-0000-0000-000000000000
+    resourceGroup: rg-apim-uat
+  - name: apim-contoso-prod
+    environment: prod
+    subscriptionId: 00000000-0000-0000-0000-000000000000
+    resourceGroup: rg-apim-prod
+
+usageWindowDays: 30
+
+# Optional: hosts or private IPs of model providers the tool cannot recognise by name.
+# modelProviderHosts:
+#   "10.20.30.40": "Partner LLM (private endpoint)"

@@ -1,0 +1,15 @@
+# Findings each lab environment must produce (must) and must not produce (mustNot).
+# Run: python lab/check.py out
+dev:
+  must: [SEC-001, SEC-002, SEC-003, SEC-005, SEC-006, SEC-007, SEC-008, SEC-009, SEC-010, SEC-015, SEC-018,
+         OBS-001, OBS-003, AI-001, AI-002, AI-003, AI-004, AI-005, AI-008, AI-010,
+         RDY-SHGW, RDY-CIPHERS, RDY-CACERTS]
+  mustNot: [REL-001]
+uat:
+  must: [AI-004, AI-007, AI-003, SEC-015, DRIFT-001, USE-001]
+  mustNot: [AI-001, AI-002, AI-005, SEC-001, SEC-003, SEC-005, SEC-008, OBS-001, RDY-SHGW]
+prod:
+  must: [REL-001, SEC-014, DRIFT-001, USE-001]
+  mustNot: [SEC-001, SEC-002, SEC-003, SEC-005, SEC-008, SEC-010, OBS-001, OBS-002, OBS-004, RDY-SHGW]
+  mustNotOnAsset:
+    azure-openai: [AI-001, AI-002, AI-003, AI-004, AI-005, AI-006]

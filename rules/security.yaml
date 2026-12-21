@@ -1,0 +1,249 @@
+# Security, reliability, observability, usage and drift rules.
+# Logic lives in assess/modules; this file holds what the customer reads.
+# Every rule cites the Microsoft Learn page that backs it.
+
+- id: SEC-001
+  area: Security
+  title: Credential stored as a plain named value
+  severity: high
+  quickWin: true
+  recommendation: Mark the named value as secret, or better, move it to Key Vault and reference it.
+  fix: Recreate the named value with type "Key vault" pointing at a Key Vault secret, then remove the plain value.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-properties
+
+- id: SEC-002
+  area: Security
+  title: Secret named value not stored in Key Vault
+  severity: medium
+  quickWin: false
+  recommendation: Store secrets in Key Vault and reference them from API Management with the instance's managed identity.
+  fix: Grant the APIM managed identity "Key Vault Secrets User", then switch the named value to a Key Vault reference.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-properties
+
+- id: SEC-003
+  area: Security
+  title: Literal credential in policy XML
+  severity: high
+  quickWin: true
+  recommendation: Replace the literal with a named value reference ({{name}}) backed by Key Vault, then rotate the exposed credential.
+  fix: '<set-header name="api-key" exists-action="override"><value>{{backend-api-key}}</value></set-header>'
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-properties
+
+- id: SEC-004
+  area: Security
+  title: Literal credential in backend settings
+  severity: high
+  quickWin: true
+  recommendation: Reference a Key Vault-backed named value in the backend credentials, or use managed identity, then rotate the credential.
+  fix: In the backend, set the header value to {{backend-api-key}} or configure managed identity authorization.
+  learnUrl: https://learn.microsoft.com/azure/api-management/backends
+
+- id: SEC-005
+  area: Security
+  title: Subscription scoped to all APIs
+  severity: medium
+  quickWin: false
+  recommendation: Replace all-APIs subscriptions with product- or API-scoped subscriptions, so each key opens only what it needs.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-subscriptions
+
+- id: SEC-006
+  area: Security
+  title: Product grants subscriptions without approval
+  severity: low
+  quickWin: true
+  recommendation: Require approval on published products so an administrator reviews each new subscription.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-add-products
+
+- id: SEC-007
+  area: Security
+  title: Subscription with no owner
+  severity: low
+  quickWin: true
+  recommendation: Assign an owner to each subscription, or retire unowned keys, so every key maps to an accountable consumer.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-subscriptions
+
+- id: SEC-008
+  area: Security
+  title: Legacy TLS or SSL protocols enabled
+  severity: high
+  quickWin: false
+  recommendation: Disable TLS 1.0, TLS 1.1 and SSL 3.0 after confirming clients and backends support TLS 1.2.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-manage-protocols-ciphers
+
+- id: SEC-009
+  area: Security
+  title: Weak cipher enabled
+  severity: medium
+  quickWin: false
+  recommendation: Disable weak ciphers such as TripleDES after confirming client compatibility.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-manage-protocols-ciphers
+
+- id: SEC-010
+  area: Security
+  title: Developer portal allows self sign-up
+  severity: medium
+  quickWin: true
+  recommendation: Disable self sign-up, or restrict sign-up to Microsoft Entra ID, so only known users can request keys.
+  learnUrl: https://learn.microsoft.com/azure/api-management/secure-developer-portal-access
+
+- id: SEC-012
+  area: Security
+  title: Defender for APIs not enabled
+  severity: low
+  quickWin: false
+  recommendation: Evaluate Microsoft Defender for APIs for runtime threat detection on published APIs.
+  learnUrl: https://learn.microsoft.com/azure/defender-for-cloud/defender-for-apis-introduction
+
+- id: SEC-013
+  area: Security
+  title: No managed identity on the instance
+  severity: medium
+  quickWin: true
+  recommendation: Enable a managed identity so the gateway can reach Key Vault and backends without stored secrets.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-use-managed-service-identity
+
+- id: SEC-014
+  area: Security
+  title: Production gateway exposed to the internet
+  severity: low
+  quickWin: false
+  recommendation: Confirm public exposure is intended; otherwise use VNet injection (internal mode) or private endpoints, with a WAF in front for public APIs.
+  learnUrl: https://learn.microsoft.com/azure/api-management/virtual-network-concepts
+
+- id: SEC-015
+  area: Security
+  title: API open to anonymous callers
+  severity: high
+  quickWin: true
+  recommendation: Require a subscription key or validate a Microsoft Entra token on the API.
+  fix: '<validate-azure-ad-token tenant-id="{{tenant-id}}"><client-application-ids><application-id>{{allowed-app-id}}</application-id></client-application-ids></validate-azure-ad-token>'
+  learnUrl: https://learn.microsoft.com/azure/api-management/authentication-authorization-overview
+
+- id: SEC-016
+  area: Security
+  title: Key Vault reference failing
+  severity: medium
+  quickWin: true
+  recommendation: Fix the identity's access to Key Vault or the secret identifier; the gateway may be using a stale value.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-properties
+
+- id: SEC-017
+  area: Security
+  title: Backend TLS certificate chain not validated
+  severity: medium
+  quickWin: true
+  recommendation: Enable certificate chain and name validation for backends.
+  learnUrl: https://learn.microsoft.com/azure/api-management/backends
+
+- id: SEC-018
+  area: Security
+  title: Subscription allows request tracing
+  severity: low
+  quickWin: true
+  recommendation: Disable tracing on subscriptions; enable it only briefly when debugging.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-api-inspector
+
+- id: SEC-019
+  area: Identity
+  title: REST API uses subscription key only
+  severity: low
+  quickWin: false
+  recommendation: Add Microsoft Entra token validation so callers are identified by identity, not only by a shared key.
+  fix: '<validate-azure-ad-token tenant-id="{{tenant-id}}"><audiences><audience>api://orders-api</audience></audiences></validate-azure-ad-token>'
+  learnUrl: https://learn.microsoft.com/azure/api-management/authentication-authorization-overview
+
+- id: REL-001
+  area: Reliability
+  title: Production on the Developer tier
+  severity: high
+  quickWin: false
+  recommendation: Developer tier has no SLA. Move production to a tier with an SLA (Premium or Premium v2).
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-features
+
+- id: REL-002
+  area: Reliability
+  title: Production Premium instance without availability zones
+  severity: medium
+  quickWin: false
+  recommendation: Enable zone redundancy where the region supports it.
+  learnUrl: https://learn.microsoft.com/azure/reliability/reliability-api-management
+
+- id: REL-003
+  area: Reliability
+  title: Production tier without zones or multi-region
+  severity: medium
+  quickWin: false
+  recommendation: Basic and Standard cannot use zones or multiple regions. Consider Premium or Premium v2 for production resilience.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-features
+
+- id: REL-004
+  area: Reliability
+  title: Instance on the retired stv1 platform
+  severity: high
+  quickWin: false
+  recommendation: Migrate the instance to the stv2 compute platform.
+  learnUrl: https://learn.microsoft.com/azure/api-management/compute-infrastructure
+
+- id: OBS-001
+  area: Observability
+  title: No diagnostic settings
+  severity: medium
+  quickWin: true
+  recommendation: Send gateway logs and metrics to Log Analytics with resource-specific tables.
+  learnUrl: https://learn.microsoft.com/azure/api-management/monitor-api-management
+
+- id: OBS-002
+  area: Observability
+  title: Generative AI gateway logs not collected
+  severity: medium
+  quickWin: true
+  recommendation: Add the "Logs related to generative AI gateway" category to the diagnostic setting to track tokens per model and caller.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-llm-logs
+
+- id: OBS-003
+  area: Observability
+  title: All-APIs logging captures response bodies while MCP servers exist
+  severity: medium
+  quickWin: true
+  recommendation: Set frontend response payload bytes to 0 at the all-APIs scope; logging response bodies breaks MCP streaming.
+  learnUrl: https://learn.microsoft.com/azure/api-management/export-rest-mcp-server
+
+- id: OBS-004
+  area: Observability
+  title: Diagnostic setting exists but APIs do not log to Azure Monitor
+  severity: medium
+  quickWin: true
+  recommendation: Enable Azure Monitor logging for All APIs (APIs > All APIs > Settings > Diagnostic logs > Azure Monitor). A diagnostic setting alone sends no gateway logs; the portal enables this automatically, IaC deployments often do not.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-use-azure-monitor#modify-api-logging-settings
+
+- id: USE-001
+  area: Usage
+  title: High rate of 429 responses
+  severity: medium
+  quickWin: false
+  recommendation: Review rate limits, token limits and backend capacity for the APIs that throttle most.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-sample-flexible-throttling
+
+- id: USE-002
+  area: Usage
+  title: Capacity close to the limit
+  severity: medium
+  quickWin: false
+  recommendation: Scale out or plan sizing for the target tier; capacity above 70% leaves little headroom.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-capacity
+
+- id: USE-003
+  area: Usage
+  title: High rate of 5xx responses
+  severity: medium
+  quickWin: false
+  recommendation: Investigate failing backends; consider backend pools and circuit breakers.
+  learnUrl: https://learn.microsoft.com/azure/api-management/backends
+
+- id: DRIFT-001
+  area: Consistency
+  title: Configuration drift between environments
+  severity: low
+  quickWin: false
+  recommendation: Manage configuration as code (for example with APIOps) and promote the same artifacts through each environment.
+  learnUrl: https://learn.microsoft.com/azure/api-management/devops-api-development-templates

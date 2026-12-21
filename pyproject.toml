@@ -1,0 +1,21 @@
+[project]
+name = "apim-ai-gateway-assess"
+version = "0.1.0"
+description = "Read-only assessment of Azure API Management classic instances (REST and AI workloads)."
+requires-python = ">=3.11"
+dependencies = ["pyyaml>=6.0", "openpyxl>=3.1"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+extend-exclude = ["lab"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "E741"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

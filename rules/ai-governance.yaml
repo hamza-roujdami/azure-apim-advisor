@@ -1,0 +1,87 @@
+# AI governance and identity rules for model APIs, MCP servers and A2A agents.
+
+- id: AI-001
+  area: AI governance
+  title: Model API has no token limit
+  severity: high
+  quickWin: true
+  recommendation: Add llm-token-limit keyed on the caller identity to cap token consumption.
+  fix: 'After validate-azure-ad-token output-token-variable-name="jwt": <llm-token-limit counter-key="@(((Jwt)context.Variables["jwt"]).Claims.GetValueOrDefault("appid", "unknown"))" tokens-per-minute="10000" estimate-prompt-tokens="false" />'
+  learnUrl: https://learn.microsoft.com/azure/api-management/llm-token-limit-policy
+
+- id: AI-002
+  area: AI governance
+  title: Model API emits no token metrics
+  severity: medium
+  quickWin: true
+  recommendation: Add llm-emit-token-metric with caller and API dimensions for chargeback and monitoring.
+  fix: '<llm-emit-token-metric namespace="llm-metrics"><dimension name="API ID" /><dimension name="Subscription ID" /></llm-emit-token-metric>'
+  learnUrl: https://learn.microsoft.com/azure/api-management/llm-emit-token-metric-policy
+
+- id: AI-003
+  area: AI governance
+  title: Model API has no content safety check
+  severity: medium
+  quickWin: false
+  recommendation: Add llm-content-safety with an Azure AI Content Safety backend to screen prompts.
+  fix: '<llm-content-safety backend-id="content-safety-backend" shield-prompt="true" />'
+  learnUrl: https://learn.microsoft.com/azure/api-management/llm-content-safety-policy
+
+- id: AI-004
+  area: Identity
+  title: AI workload identifies callers by subscription key only
+  severity: high
+  quickWin: false
+  recommendation: Validate a Microsoft Entra token so each app or agent has its own identity, then key limits and metrics on that identity.
+  fix: '<validate-azure-ad-token tenant-id="{{tenant-id}}" output-token-variable-name="jwt"><audiences><audience>https://cognitiveservices.azure.com</audience></audiences></validate-azure-ad-token>'
+  learnUrl: https://learn.microsoft.com/azure/api-management/authentication-authorization-overview
+
+- id: AI-005
+  area: Identity
+  title: Model backend authenticated with a key
+  severity: medium
+  quickWin: true
+  recommendation: Use the gateway's managed identity to call Azure OpenAI or Foundry, and disable key auth on the model resource when possible.
+  fix: '<authentication-managed-identity resource="https://cognitiveservices.azure.com" />'
+  learnUrl: https://learn.microsoft.com/azure/api-management/authentication-managed-identity-policy
+
+- id: AI-006
+  area: AI governance
+  title: Model API has no backend pool
+  severity: low
+  quickWin: false
+  recommendation: Use a backend pool with priority or weight across model deployments, with circuit breakers, for failover and quota spreading.
+  learnUrl: https://learn.microsoft.com/azure/api-management/backends
+
+- id: AI-007
+  area: Identity
+  title: Token limit keyed on subscription, not caller identity
+  severity: low
+  quickWin: true
+  recommendation: Key llm-token-limit on the token's appid or azp claim so limits follow the calling app or agent.
+  learnUrl: https://learn.microsoft.com/azure/api-management/llm-token-limit-policy
+
+- id: AI-008
+  area: AI governance
+  title: MCP server policy reads the response body
+  severity: medium
+  quickWin: true
+  recommendation: Remove context.Response.Body access from MCP server policies; it buffers the response and breaks streaming.
+  learnUrl: https://learn.microsoft.com/azure/api-management/export-rest-mcp-server
+
+- id: AI-009
+  area: AI governance
+  title: Model API has no semantic cache
+  severity: info
+  quickWin: false
+  recommendation: Consider llm-semantic-cache-lookup and store for repeated prompts to cut tokens and latency.
+  learnUrl: https://learn.microsoft.com/azure/api-management/llm-semantic-cache-lookup-policy
+
+- id: AI-010
+  area: AI governance
+  title: MCP server has no rate limit
+  severity: medium
+  quickWin: true
+  recommendation: Add rate-limit-by-key on the MCP server, keyed on the caller identity or subscription.
+  fix: '<rate-limit-by-key calls="60" renewal-period="60" counter-key="@(context.Subscription?.Id ?? context.Request.IpAddress)" />'
+  learnUrl: https://learn.microsoft.com/azure/api-management/secure-mcp-servers
