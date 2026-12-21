@@ -190,6 +190,75 @@ def instance(name: str, rg: str, env: str) -> dict[str, dict]:
     return d
 
 
+AID = f"/subscriptions/{SUB}/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/fdy-contoso"
+PROJECT_ENDPOINT = "https://fdy-contoso.services.ai.azure.com/api/projects/proj"
+
+
+def consumers() -> dict[str, dict]:
+    prod = "https://apim-contoso-prod.azure-api.net"
+    return {
+        f"/subscriptions/{SUB}/providers/Microsoft.CognitiveServices/accounts": {
+            "value": [{"id": AID, "name": "fdy-contoso", "kind": "AIServices", "properties": {"endpoints": {}}}]
+        },
+        f"/subscriptions/{SUB}/providers/Microsoft.ApiManagement/skus": {
+            "value": [
+                {"name": n, "resourceType": "service", "locations": ["Sweden Central"], "restrictions": []}
+                for n in ("BasicV2", "StandardV2", "PremiumV2")
+            ]
+        },
+        f"{AID}/projects": {"value": [{"name": "fdy-contoso/proj", "properties": {"endpoints": {"AI Foundry API": PROJECT_ENDPOINT}}}]},
+        f"{AID}/projects/proj/connections": {
+            "value": [
+                {"name": "apim-prod-conn", "properties": {"category": "ApiManagement", "target": f"{prod}/chat", "authType": "ApiKey"}},
+                {
+                    "name": "search",
+                    "properties": {"category": "CognitiveSearch", "target": "https://search.contoso.example", "authType": "AAD"},
+                },
+            ]
+        },
+        f"{PROJECT_ENDPOINT}/agents?api-version=v1": {
+            "data": [
+                {
+                    "name": "support-agent",
+                    "versions": {
+                        "latest": {
+                            "definition": {
+                                "kind": "prompt",
+                                "model": "apim-prod-conn/gpt-4.1-mini",
+                                "tools": [{"type": "mcp", "server_label": "orders", "server_url": f"{prod}/orders-mcp/mcp"}],
+                            }
+                        }
+                    },
+                },
+                {"name": "direct-agent", "versions": {"latest": {"definition": {"kind": "prompt", "model": "gpt-4.1-mini"}}}},
+            ]
+        },
+        f"/subscriptions/{SUB}/providers/Microsoft.App/containerApps": {
+            "value": [
+                {
+                    "name": "orders-bot",
+                    "id": f"/subscriptions/{SUB}/resourceGroups/rg-apps/providers/Microsoft.App/containerApps/orders-bot",
+                    "identity": {"type": "None"},
+                    "properties": {
+                        "outboundIpAddresses": ["20.1.1.1"],
+                        "template": {
+                            "containers": [
+                                {
+                                    "env": [
+                                        {"name": "APIM_URL", "value": f"{prod}/orders"},
+                                        {"name": "APIM_KEY", "value": "plain-secret-value"},
+                                        {"name": "OTHER", "secretRef": "other"},
+                                    ]
+                                }
+                            ]
+                        },
+                    },
+                }
+            ]
+        },
+    }
+
+
 class FakeAzure:
     """Same interface as ReadOnlyAzure; serves fixtures. Records every call."""
 
@@ -206,6 +275,9 @@ class FakeAzure:
             return self.data[path]
         raise AccessError(404, path)
 
+    def get_data(self, url, resource):
+        return self.get(url, "")
+
     def list(self, path, api_version, params=None):
         return list(self.get(path, api_version, params).get("value", []))
 
@@ -213,6 +285,14 @@ class FakeAzure:
         self.calls += 1
         if "summarize requests=count(), p50Ms" in query:
             return [{"requests": 1000, "p50Ms": 40, "p95Ms": 300, "e4xx": 80, "e5xx": 2, "r429": 50}]
+        if "by ApiId, ApimSubscriptionId, CallerIpAddress" in query:
+            return [
+                {"ApiId": "orders", "ApimSubscriptionId": "", "CallerIpAddress": "20.1.1.1", "requests": 40, "r4xx": 0},
+                {"ApiId": "chat", "ApimSubscriptionId": "team-a", "CallerIpAddress": "1.2.3.4", "requests": 10, "r4xx": 0},
+                {"ApiId": "orders", "ApimSubscriptionId": "", "CallerIpAddress": "9.9.9.9", "requests": 5, "r4xx": 5},
+            ]
+        if "| top 500 by requests" in query and "by ApiId" in query:
+            return [{"ApiId": "orders", "requests": 45}, {"ApiId": "chat", "requests": 10}]
         if "by ModelName" in query:
             return [
                 {
@@ -228,4 +308,4 @@ class FakeAzure:
 
 
 def all_fixtures() -> dict[str, dict]:
-    return {**instance("apim-contoso-dev", "rg-dev", "dev"), **instance("apim-contoso-prod", "rg-prod", "prod")}
+    return {**instance("apim-contoso-dev", "rg-dev", "dev"), **instance("apim-contoso-prod", "rg-prod", "prod"), **consumers()}

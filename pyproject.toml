@@ -1,5 +1,5 @@
 [project]
-name = "apim-ai-gateway-assess"
+name = "azure-apim-advisor"
 version = "0.1.0"
 description = "Read-only assessment of Azure API Management classic instances (REST and AI workloads)."
 requires-python = ">=3.11"

@@ -1,4 +1,6 @@
-// Lab base: shared services + three classic APIM instances (Developer tier).
+// Lab base: shared services, a Foundry account with a project and models, a VNet,
+// one classic API Management Premium instance (external VNet) that carries every scenario,
+// and a Container Apps environment for self-hosted agents.
 // LAB ONLY. This writes to the lab subscription. The assessment tool itself never writes.
 
 @description('Region for all lab resources.')
@@ -10,7 +12,7 @@ param prefix string = 'apimassess'
 @description('Publisher email required by API Management. Use a fictional address.')
 param publisherEmail string = 'noreply@contoso.com'
 
-@description('Base64 DER of a public CA certificate (no private key) for the dev CA-store scenario. Empty to skip.')
+@description('Base64 DER of a public CA certificate (no private key) for the "CA certificate in global list" scenario. Empty to skip.')
 param caCertificateBase64 string = ''
 
 @description('Fake value stored as a Key Vault secret. Not a real credential.')
@@ -18,29 +20,22 @@ param caCertificateBase64 string = ''
 param fakeSecretValue string = newGuid()
 
 var suffix = substring(uniqueString(resourceGroup().id), 0, 5)
+// One classic Premium instance. Legacy TLS is on deliberately (a hardening finding and a v2 workaround).
 var envs = [
-  { name: 'dev', legacyTls: true }
-  { name: 'uat', legacyTls: false }
-  { name: 'prod', legacyTls: false }
+  { name: 'prod', sku: 'Premium', legacyTls: true, vnet: true }
 ]
 
 resource law 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: 'law-${prefix}-${suffix}'
   location: location
-  properties: {
-    sku: { name: 'PerGB2018' }
-    retentionInDays: 30
-  }
+  properties: { sku: { name: 'PerGB2018' }, retentionInDays: 30 }
 }
 
 resource appi 'Microsoft.Insights/components@2020-02-02' = {
   name: 'appi-${prefix}-${suffix}'
   location: location
   kind: 'web'
-  properties: {
-    Application_Type: 'web'
-    WorkspaceResourceId: law.id
-  }
+  properties: { Application_Type: 'web', WorkspaceResourceId: law.id }
 }
 
 resource kv 'Microsoft.KeyVault/vaults@2023-07-01' = {
@@ -61,48 +56,88 @@ resource kvSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   properties: { value: fakeSecretValue }
 }
 
-resource ai 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
-  name: 'ais-${prefix}-${suffix}'
+// ---------- Foundry: account, project, models ----------
+resource foundry 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
+  name: 'fdy-${prefix}-${suffix}'
   location: location
   kind: 'AIServices'
   sku: { name: 'S0' }
   identity: { type: 'SystemAssigned' }
   properties: {
-    customSubDomainName: 'ais-${prefix}-${suffix}'
+    customSubDomainName: 'fdy-${prefix}-${suffix}'
+    allowProjectManagement: true
     publicNetworkAccess: 'Enabled'
-    // Key auth stays on so the "messy" dev instance can use an API key.
-    disableLocalAuth: false
+    disableLocalAuth: true
   }
 }
 
-resource chat 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' = {
-  parent: ai
+resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
+  parent: foundry
+  name: 'proj-agents'
+  location: location
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    displayName: 'Agents project'
+    description: 'Lab project hosting prompt and hosted agents that consume API Management.'
+  }
+  dependsOn: [ nano ]
+}
+
+resource chat 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = {
+  parent: foundry
   name: 'gpt-4.1-mini'
-  sku: { name: 'GlobalStandard', capacity: 20 }
-  properties: {
-    model: { format: 'OpenAI', name: 'gpt-4.1-mini', version: '2025-04-14' }
-  }
+  sku: { name: 'GlobalStandard', capacity: 30 }
+  properties: { model: { format: 'OpenAI', name: 'gpt-4.1-mini', version: '2025-04-14' } }
 }
 
-resource embed 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' = {
-  parent: ai
-  name: 'text-embedding-3-small'
-  sku: { name: 'GlobalStandard', capacity: 20 }
-  properties: {
-    model: { format: 'OpenAI', name: 'text-embedding-3-small', version: '1' }
-  }
+resource nano 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = {
+  parent: foundry
+  name: 'gpt-4.1-nano'
+  sku: { name: 'GlobalStandard', capacity: 30 }
+  properties: { model: { format: 'OpenAI', name: 'gpt-4.1-nano', version: '2025-04-14' } }
   dependsOn: [ chat ]
 }
 
+// ---------- Network for the Premium instance (external VNet mode) ----------
+resource nsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
+  name: 'nsg-apim-${suffix}'
+  location: location
+  properties: {
+    securityRules: [
+      { name: 'in-mgmt', properties: { priority: 100, direction: 'Inbound', access: 'Allow', protocol: 'Tcp', sourceAddressPrefix: 'ApiManagement', sourcePortRange: '*', destinationAddressPrefix: 'VirtualNetwork', destinationPortRange: '3443' } }
+      { name: 'in-lb', properties: { priority: 110, direction: 'Inbound', access: 'Allow', protocol: 'Tcp', sourceAddressPrefix: 'AzureLoadBalancer', sourcePortRange: '*', destinationAddressPrefix: 'VirtualNetwork', destinationPortRange: '6390' } }
+      { name: 'in-https', properties: { priority: 120, direction: 'Inbound', access: 'Allow', protocol: 'Tcp', sourceAddressPrefix: 'Internet', sourcePortRange: '*', destinationAddressPrefix: 'VirtualNetwork', destinationPortRange: '443' } }
+      { name: 'out-storage', properties: { priority: 100, direction: 'Outbound', access: 'Allow', protocol: 'Tcp', sourceAddressPrefix: 'VirtualNetwork', sourcePortRange: '*', destinationAddressPrefix: 'Storage', destinationPortRange: '443' } }
+      { name: 'out-sql', properties: { priority: 110, direction: 'Outbound', access: 'Allow', protocol: 'Tcp', sourceAddressPrefix: 'VirtualNetwork', sourcePortRange: '*', destinationAddressPrefix: 'Sql', destinationPortRange: '1433' } }
+      { name: 'out-kv', properties: { priority: 120, direction: 'Outbound', access: 'Allow', protocol: 'Tcp', sourceAddressPrefix: 'VirtualNetwork', sourcePortRange: '*', destinationAddressPrefix: 'AzureKeyVault', destinationPortRange: '443' } }
+      { name: 'out-monitor', properties: { priority: 130, direction: 'Outbound', access: 'Allow', protocol: 'Tcp', sourceAddressPrefix: 'VirtualNetwork', sourcePortRange: '*', destinationAddressPrefix: 'AzureMonitor', destinationPortRanges: [ '1886', '443' ] } }
+    ]
+  }
+}
+
+resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = {
+  name: 'vnet-${prefix}-${suffix}'
+  location: location
+  properties: {
+    addressSpace: { addressPrefixes: [ '10.40.0.0/16' ] }
+    subnets: [
+      { name: 'snet-apim', properties: { addressPrefix: '10.40.1.0/27', networkSecurityGroup: { id: nsg.id } } }
+    ]
+  }
+}
+
+// ---------- API Management (classic tiers) ----------
 resource apim 'Microsoft.ApiManagement/service@2024-05-01' = [for e in envs: {
   name: 'apim-${prefix}-${e.name}-${suffix}'
   location: location
-  sku: { name: 'Developer', capacity: 1 }
+  sku: { name: e.sku, capacity: 1 }
   identity: { type: 'SystemAssigned' }
   tags: { environment: e.name, purpose: 'apim-assessment-lab' }
   properties: {
     publisherEmail: publisherEmail
     publisherName: 'Contoso Lab'
+    virtualNetworkType: e.vnet ? 'External' : 'None'
+    virtualNetworkConfiguration: e.vnet ? { subnetResourceId: vnet.properties.subnets[0].id } : null
     customProperties: {
       'Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Protocols.Tls10': string(e.legacyTls)
       'Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Protocols.Tls11': string(e.legacyTls)
@@ -110,39 +145,30 @@ resource apim 'Microsoft.ApiManagement/service@2024-05-01' = [for e in envs: {
       'Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Backend.Protocols.Tls11': string(e.legacyTls)
       'Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Ciphers.TripleDes168': string(e.legacyTls)
     }
-    certificates: (e.name == 'dev' && !empty(caCertificateBase64)) ? [
-      {
-        encodedCertificate: caCertificateBase64
-        storeName: 'Root'
-      }
-    ] : []
+    certificates: !empty(caCertificateBase64) ? [ { encodedCertificate: caCertificateBase64, storeName: 'Root' } ] : []
   }
 }]
 
-// Diagnostics: uat and prod send resource-specific logs to Log Analytics. dev has none (messy).
-resource diag 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = [for (e, i) in envs: if (e.name != 'dev') {
+// Diagnostics: resource-specific logs to Log Analytics.
+resource diag 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = [for (e, i) in envs: {
   name: 'to-law'
   scope: apim[i]
   properties: {
     workspaceId: law.id
     logAnalyticsDestinationType: 'Dedicated'
-    logs: [
-      { categoryGroup: 'allLogs', enabled: true }
-    ]
-    metrics: [
-      { category: 'AllMetrics', enabled: true }
-    ]
+    logs: [ { categoryGroup: 'allLogs', enabled: true } ]
+    metrics: [ { category: 'AllMetrics', enabled: true } ]
   }
 }]
 
-// Roles for gateway identities.
+// ---------- Roles for gateway identities ----------
 var roleOpenAIUser = '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd' // Cognitive Services OpenAI User
 var roleCogUser = 'a97b65f3-24c7-4388-baec-2e87135dc908' // Cognitive Services User (content safety)
 var roleKvSecretsUser = '4633458b-17de-408a-b874-0445c86b69e6' // Key Vault Secrets User (public built-in role ID) gitleaks:allow
 
-resource raOpenAI 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (e, i) in envs: if (e.name != 'dev') {
-  name: guid(ai.id, apim[i].id, roleOpenAIUser)
-  scope: ai
+resource raOpenAI 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (e, i) in envs: {
+  name: guid(foundry.id, apim[i].id, roleOpenAIUser)
+  scope: foundry
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleOpenAIUser)
     principalId: apim[i].identity.principalId
@@ -150,9 +176,9 @@ resource raOpenAI 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (e
   }
 }]
 
-resource raCog 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (e, i) in envs: if (e.name == 'prod') {
-  name: guid(ai.id, apim[i].id, roleCogUser)
-  scope: ai
+resource raCog 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (e, i) in envs: {
+  name: guid(foundry.id, apim[i].id, roleCogUser)
+  scope: foundry
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleCogUser)
     principalId: apim[i].identity.principalId
@@ -160,7 +186,7 @@ resource raCog 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (e, i
   }
 }]
 
-resource raKv 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (e, i) in envs: if (e.name != 'dev') {
+resource raKv 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (e, i) in envs: {
   name: guid(kv.id, apim[i].id, roleKvSecretsUser)
   scope: kv
   properties: {
@@ -170,10 +196,33 @@ resource raKv 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (e, i)
   }
 }]
 
-output apimNames array = [for (e, i) in envs: apim[i].name]
-output aiName string = ai.name
-output aiEndpoint string = ai.properties.endpoint
+// Project identity can call models in its own account (direct prompt agent).
+resource raProject 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(foundry.id, project.id, roleOpenAIUser)
+  scope: foundry
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleOpenAIUser)
+    principalId: project.identity.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// ---------- Container Apps environment for self-hosted agents ----------
+resource acaEnv 'Microsoft.App/managedEnvironments@2024-03-01' = {
+  name: 'cae-${prefix}-${suffix}'
+  location: location
+  properties: {
+    appLogsConfiguration: {
+      destination: 'log-analytics'
+      logAnalyticsConfiguration: { customerId: law.properties.customerId, sharedKey: law.listKeys().primarySharedKey }
+    }
+  }
+}
+
+output apimName string = apim[0].name
+output foundryName string = foundry.name
+output projectName string = project.name
 output kvName string = kv.name
-output kvUri string = kv.properties.vaultUri
+output appiName string = appi.name
+output acaEnvName string = acaEnv.name
 output lawId string = law.id
-output appiId string = appi.id

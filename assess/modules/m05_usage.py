@@ -24,7 +24,13 @@ def _queries(rid: str) -> dict[str, str]:
         "topApis": gw
         + """
 | summarize requests=count(), r429=countif(ResponseCode == 429), e5xx=countif(ResponseCode >= 500), p95Ms=percentile(TotalTime, 95) by ApiId
-| top 20 by requests""",
+| top 500 by requests""",
+        "callers": gw
+        + """
+| where isnotempty(ApiId)
+| summarize requests=count(), r4xx=countif(ResponseCode between (400 .. 499)), lastSeen=max(TimeGenerated)
+    by ApiId, ApimSubscriptionId, CallerIpAddress
+| top 500 by requests""",
         "peakHour": gw + " | summarize requests=count() by hour=bin(TimeGenerated, 1h) | top 1 by requests",
         "tokensByModel": llm
         + """

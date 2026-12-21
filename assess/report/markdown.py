@@ -18,8 +18,8 @@ def build(model: dict) -> str:
         "",
         "## Health per instance",
         "",
-        "| Instance | Env | SKU | Overall | " + " | ".join(PILLARS) + " | High | Premium v2 | AI Gateway in region |",
-        "|---" * (7 + len(PILLARS)) + "|",
+        "| Instance | Env | SKU | Overall | " + " | ".join(PILLARS) + " | High | v2 target | v2 readiness | AI Gateway in region |",
+        "|---" * (8 + len(PILLARS)) + "|",
     ]
     for i in insts:
         s = model["scores"][i["name"]]
@@ -29,7 +29,7 @@ def build(model: dict) -> str:
         lines.append(
             f"| {i['name']} | {i['environment']} | {inv.get('sku', '')} | {s['Overall']} | "
             + " | ".join(str(s[p]) for p in PILLARS)
-            + f" | {highs} | {(rdy.get('premiumV2') or {}).get('verdict', 'unknown')} | {'yes' if aigw else ('no' if aigw is False else 'unknown')} |"
+            + f" | {highs} | {(rdy.get('v2') or {}).get('target', '')} | {(rdy.get('v2') or {}).get('verdict', 'unknown')} | {'yes' if aigw else ('no' if aigw is False else 'unknown')} |"
         )
 
     lines += ["", "## Top quick wins", ""]
@@ -37,12 +37,21 @@ def build(model: dict) -> str:
         where = f"{f['instance']}" + (f" / {f['asset']}" if f["asset"] else "")
         lines.append(f"- **{f['title']}** ({f['severity']}, {where}): {f['recommendation']} [Learn]({f['learnUrl']})")
 
-    lines += ["", "## Suggested targets", "", "| Target | Workloads |", "|---|---|"]
-    counts: dict[str, int] = {}
-    for a in model["apis"]:
-        counts[a["target"]] = counts.get(a["target"], 0) + 1
-    for t, n in sorted(counts.items()):
-        lines.append(f"| {t} | {n} |")
+    apis = model["apis"]
+    lines += ["", "## v2 upgrade (all APIs)", "", "| Plan | APIs |", "|---|---|"]
+    for w in ("wave 1", "wave 2", "stay on classic", "confirm or retire"):
+        n = sum(a["wave"] == w for a in apis)
+        if n:
+            lines.append(f"| {w} | {n} |")
+    ai = [a for a in apis if a["aigw"]]
+    if ai:
+        lines += ["", "## Azure AI Gateway (AI workloads)", "", "| Verdict | AI workloads |", "|---|---|"]
+        for v in sorted({a["aigw"]["verdict"] for a in ai}):
+            lines.append(f"| {v} | {sum(a['aigw']['verdict'] == v for a in ai)} |")
+    cons = ((model.get("consumers") or {}).get("data") or {}).get("consumers", [])
+    if cons:
+        lines += ["", "## Consumers", ""]
+        lines += [f"- **{c['consumer']}** ({c['type']}) -> {c['instance'] or 'bypasses the gateway'}: {c['via']}" for c in cons]
 
     skipped = [(i["name"], k, m.get("reason", "")) for i in insts for k, m in i["modules"].items() if m.get("status") != "ok"]
     if skipped:

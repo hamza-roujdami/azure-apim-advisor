@@ -19,3 +19,7 @@ usageWindowDays: 30
 # Optional: hosts or private IPs of model providers the tool cannot recognise by name.
 # modelProviderHosts:
 #   "10.20.30.40": "Partner LLM (private endpoint)"
+
+# Optional: extra subscriptions to scan for consumers (Foundry projects, Container Apps).
+# consumerSubscriptions:
+#   - 00000000-0000-0000-0000-000000000000

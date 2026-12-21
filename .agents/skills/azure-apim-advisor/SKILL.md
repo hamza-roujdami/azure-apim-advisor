@@ -1,0 +1,58 @@
+---
+name: azure-apim-advisor
+description: Run a read-only assessment of Azure API Management classic instances and explain the Excel workbook it produces (hardening findings, v2 upgrade plan with the right v2 tier, Azure AI Gateway fit). Use when asked to assess APIM, review an APIM gateway, plan a move to a v2 tier or Azure AI Gateway, or explain assessment findings.
+---
+
+# Azure APIM Advisor
+
+You help the user assess Azure API Management **classic** instances with this repository and act on the result.
+The assessment is **read-only**: never create, change or delete Azure resources, and never read secret values
+(no `listSecrets`, `listValue` or `listKeys`). The only exception is the `lab/` folder, and only when the user
+explicitly asks to deploy the test lab.
+
+## 1. Prepare
+
+1. Check the tools: `python3 --version` (3.11+), `az version`, and `az account show`. If the user is not signed in,
+   ask them to run `az login`; never run it for them.
+2. Install dependencies in a virtual environment:
+   `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
+3. Build `config/instances.yaml` from `config/instances.sample.yaml`. Ask the user which instances to assess, or
+   list candidates read-only with `az apim list --query "[].{name:name,rg:resourceGroup,sku:sku.name}" -o table`.
+   Each instance needs `name`, `environment` (dev, test, uat, prod...), `subscriptionId` and `resourceGroup`.
+   This file is git-ignored; never commit it.
+
+## 2. Run
+
+```bash
+.venv/bin/python -m assess run --config config/instances.yaml --out out
+```
+
+Optional: add `--migrate-apim <path>/tools/migrate-apim` when Microsoft's Azure AI Gateway plugin is installed.
+A run takes a few minutes per instance. Modules that cannot run are marked `skipped` with a reason; the run continues.
+
+## 3. Check coverage before concluding
+
+Read `out/run.json` and the **Coverage** sheet (or each `out/<instance>/*.json` `status`). A skipped module means
+"unknown", not "no issue". Explain missing roles using `docs/access.md`.
+
+## 4. Explain the result
+
+The deliverable is `out/apim-assessment.xlsx`. Summarise it in three parts, using `out/findings.json` and
+`out/report.md` as sources:
+
+1. **Assess and harden**: scores per instance, high findings, quick wins, consumers that bypass the gateway or use keys.
+2. **v2 upgrade**: recommended v2 tier per instance and why, readiness, blockers and workarounds, network plan, waves per API, consumers to repoint.
+3. **Azure AI Gateway**: only if AI workloads exist; region availability, AI consumers, AI backends, fit per workload.
+
+Quote evidence and the Learn link from each finding. Do not invent findings that are not in the output.
+
+## 5. Help act on it (without touching Azure)
+
+- Draft policy or configuration changes from a finding's `fix` field, for the user to review and apply.
+- Turn findings into backlog items (the Findings sheet has Owner, Status and Decision columns).
+- To rebuild the workbook without calling Azure: `.venv/bin/python -m assess report --out out`.
+
+## Rules for changing this repository
+
+Follow `AGENTS.md`: read-only Azure access through `assess/azure.py`, rules with a Microsoft Learn URL in
+`rules/*.yaml`, fictional data in tests, `pytest` and `ruff` must pass.

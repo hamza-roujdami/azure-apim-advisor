@@ -1,9 +1,12 @@
-# Copilot instructions
+# Copilot instructions (azure-apim-advisor)
+
+Read `AGENTS.md` first; it is shared with other coding agents. To run an assessment for the user,
+use the `azure-apim-advisor` skill in `.agents/skills/`.
 
 ## Project purpose
 
-This repository assesses Azure API Management classic instances and produces an Excel workbook,
-Markdown summary, and JSON findings. The assessment is read-only: it must not create, update,
+This repository assesses Azure API Management classic instances and produces an Excel workbook
+(assess and harden, v2 upgrade, Azure AI Gateway), a Markdown summary, and JSON findings. The assessment is read-only: it must not create, update,
 or delete Azure resources or expose secret values.
 
 ## Technology and layout

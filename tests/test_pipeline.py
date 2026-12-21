@@ -115,31 +115,37 @@ def test_no_secret_in_outputs(out):
 
 def test_workbook_sheets(out):
     wb = load_workbook(out / "apim-assessment.xlsx")
-    assert wb.sheetnames == [
-        "Summary",
-        "Instances",
-        "APIs",
-        "Usage",
-        "AI governance",
-        "Security",
-        "Drift",
-        "Findings",
-        "Readiness",
-        "Migration",
-        "Context",
-        "Coverage",
-    ]
+    assert wb.sheetnames[-2:] == ["v2 upgrade", "Azure AI Gateway"]
+    assert {"Consumers", "Backends", "Findings", "Coverage"} <= set(wb.sheetnames)
     fsheet = wb["Findings"]
     assert fsheet.max_row == len(findings(out)) + 1
     assert all(str(c.value).startswith("https://") for c in fsheet["L"][1:])
 
 
 def test_targets(out):
-    wb = load_workbook(out / "apim-assessment.xlsx")
-    rows = list(wb["Migration"].iter_rows(min_row=2, values_only=True))
-    dev_targets = {r[3]: r[5] for r in rows if r[1] == "apim-contoso-dev"}
-    assert dev_targets["orders"] == "Stay on classic (harden)"  # deployed to the self-hosted gateway
-    assert dev_targets["public-status"] == "Premium v2"  # same instance, not on the self-hosted gateway
+    from assess.report.model import load
+
+    apis = {(a["instance"], a["api"]): a for a in load(out)["apis"]}
+    assert apis[("apim-contoso-dev", "orders")]["wave"] == "stay on classic"  # deployed to the self-hosted gateway
+    assert apis[("apim-contoso-dev", "public-status")]["v2Verdict"] != "blocker"
+    chat = apis[("apim-contoso-prod", "chat")]["aigw"]
+    assert chat["verdict"] == "not offered in region"  # fixture region is not in the AI Gateway list
+    assert "Budgets & quotas" in chat["carriesOver"] and "Content guardrails" in chat["toAdd"]
+    assert "orders" not in {k[1] for k, v in apis.items() if v["aigw"]}  # REST APIs stay on API Management
+
+
+def test_consumers(out):
+    data = json.loads((out / "_all" / "08-consumers.json").read_text())
+    assert data["status"] == "ok", data.get("reason")
+    by = {(c["type"], c["consumer"]): c for c in data["data"]["consumers"]}
+    assert by[("Foundry connection", "apim-prod-conn")]["apis"] == ["chat"]
+    assert by[("Foundry prompt agent", "support-agent")]["instance"] == "apim-contoso-prod"
+    assert "bypass" in by[("Foundry prompt agent", "direct-agent")]["flags"]
+    assert by[("Container App", "orders-bot")]["requests"] == 40
+    ids = {f["ruleId"] for f in data["findings"]}
+    assert {"CON-001", "CON-002", "CON-003", "CON-004", "CON-005", "CON-006"} <= ids
+    blob = (out / "_all" / "08-consumers.json").read_text()
+    assert "plain-secret-value" not in blob
 
 
 def test_readonly_client_refuses_writes():
@@ -169,3 +175,14 @@ def test_provider_and_metering():
 def test_hidden_backend_credential_is_not_called_literal():
     creds = summarize_credentials({"header": {"api-key": None}})
     assert creds["header"]["api-key"]["literal"] is None
+
+
+def test_v2_tier_recommendation():
+    from assess.modules.m07_readiness import recommend_tier
+
+    assert recommend_tier({"sku": "Standard", "capacity": 2})[0] == "StandardV2"
+    assert recommend_tier({"sku": "Developer"})[0] == "BasicV2"
+    assert recommend_tier({"sku": "Basic", "privateEndpoints": 1})[0] == "StandardV2"
+    assert recommend_tier({"sku": "Standard", "vnetType": "Internal"})[0] == "PremiumV2"
+    tier, why = recommend_tier({"sku": "Premium", "capacity": 1, "vnetType": "None"})
+    assert tier == "PremiumV2" and any("Standard v2 may be enough" in w for w in why)

@@ -19,9 +19,15 @@ group for the API Management reads; metrics then need `Monitoring Reader` on eac
 
 | Role | Scope | Adds |
 | --- | --- | --- |
-| Reader | Subscription | Defender for APIs status, Azure AI Gateway region availability |
+| Reader | Subscription | Defender for APIs, Premium v2 and Azure AI Gateway region availability, and consumer discovery (Foundry connections, Container Apps) |
+| Foundry User (formerly Azure AI User) | Foundry accounts that host agents | Reads agent definitions to see which agents call the gateway, and which bypass it |
 
-Without it, those checks show `unknown`; the run continues.
+Without them, those checks show `unknown` or appear under *Not checked* on the Consumers sheet; the run continues.
+Consumer discovery scans the subscriptions of the assessed instances, plus any listed under
+`consumerSubscriptions` in `instances.yaml`.
+
+Container Apps environment variable **values** are inspected in memory only to find a gateway
+host name; only variable names are written. Foundry connection credentials are never requested.
 
 ## Who runs it
 

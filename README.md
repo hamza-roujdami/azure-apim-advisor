@@ -1,209 +1,166 @@
-# apim-ai-gateway-assess
+# azure-apim-advisor
 
-Assess your Azure API Management **classic** instances in one run, and get **one Excel file**
-that shows what to fix today and where to go next.
+Microsoft Azure API Management comes in two tier families today: **classic** (v1: Developer, Basic,
+Standard, Premium) and **v2** (Basic v2, Standard v2, Premium v2). For AI workloads, **Azure AI Gateway**
+adds a managed gateway for models, MCP servers and agents.
+
+With this toolkit, assess your Azure API Management **classic** instances in one run, and get
+**one Excel file** that shows what to fix today and where to go next.
 
 > [!IMPORTANT]
 > Community accelerator, **not an official Microsoft tool**. Provided as-is, without support.
-> Check findings against [Microsoft Learn](https://learn.microsoft.com/azure/api-management/)
-> before acting.
-
-**Status:** working prototype, tested end to end against a three-instance lab (dev, uat, prod).
-See [Tested in the lab](#tested-in-the-lab) and a [sample workbook](samples/apim-assessment-sample.xlsx).
-
-## What it does
-
-It inventories APIM instances on the classic tiers (Developer, Basic, Standard, Premium)
-and looks for REST APIs and AI workloads (model APIs, MCP servers, agents). Classification
-and checks are heuristic; review the output and coverage rather than assuming it is complete.
-
-It answers two questions:
-
-1. **Harden today:** what should we fix on our classic instances?
-2. **Plan tomorrow:** which target fits each workload?
-   - **Stay on classic**, hardened
-   - **[API Management Premium v2](https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview)**, for the whole gateway
-   - **[Azure AI Gateway](https://aka.ms/aigateway/docs)**, for AI workloads where available in your region
+> Check findings against [Microsoft Learn](https://learn.microsoft.com/azure/api-management/) before acting.
 
 ## What you get
 
-**`out/apim-assessment.xlsx`**: one workbook with the full assessment.
+`out/apim-assessment.xlsx`, in three parts:
 
-| Sheet | What it shows |
+| Part | Question it answers | Sheets |
+| --- | --- | --- |
+| **1. Assess and harden** | What do we run, who uses it, and what should we fix on classic today? | Summary, Instances, APIs, Backends, Consumers, AI governance, Security, Drift, Usage, Findings, Context, Coverage |
+| **2. v2 upgrade** | Which v2 tier fits each instance, and how does the move happen? | v2 upgrade: recommended v2 tier (Basic v2, Standard v2 or Premium v2) and why, classic vs v2 for your setup, migration approach, plan per API, consumers to repoint |
+| **3. Azure AI Gateway** | If we run AI workloads, does Azure AI Gateway fit them? | Azure AI Gateway: AI consumers, AI backends (models, MCP servers, agents), capability map, fit per workload |
+
+Every finding has a severity, evidence, a recommendation, a fix example where useful, and a Microsoft Learn link.
+
+### How the v2 tier is chosen
+
+Each classic instance gets the v2 tier that matches what it uses today, not always Premium v2:
+
+| Classic today | Starts at | Moves up when |
+| --- | --- | --- |
+| Developer, Basic | Basic v2 | Private endpoints or a VNet: Standard v2 |
+| Standard | Standard v2 | Internal VNet, availability zones or more than 10 units: Premium v2 |
+| Premium | Premium v2 | If no Premium-only capability is used, the sheet notes that Standard v2 may be enough |
+
+Classic features that v2 does not offer (multi-region, self-hosted gateway, cipher settings and others) are
+flagged as workarounds or blockers, with the evidence and the Learn page.
+The Findings sheet has Owner, Status and Decision columns so it doubles as your backlog.
+Also produced: `out/report.md` (short summary) and `out/findings.json` (raw data).
+See [`samples/`](samples/) for an example built from fictional data.
+
+## How it sees your gateway
+
+```text
+ Consumers                      API Management (classic)               Backends
+ AI apps, agents, REST clients  ─►  APIs, MCP servers, policies,  ─►  Models (Foundry, other providers),
+ (Foundry, Container Apps,          products, subscriptions,         MCP servers and REST APIs,
+  subscription keys, logs)          identity, network, logs          agents
+```
+
+It covers all workloads on the gateway, REST and AI, and tells them apart (REST API, model API,
+MCP server, A2A agent), using the same families as Microsoft's `migrate-apim` tool.
+
+## Quick start
+
+You need Python 3.11+, Azure CLI, and read access ([docs/access.md](docs/access.md)). Azure Cloud Shell has everything.
+
+```bash
+git clone https://github.com/hamza-roujdami/azure-apim-advisor.git
+cd azure-apim-advisor
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+cp config/instances.sample.yaml config/instances.yaml   # list your instances (git-ignored)
+az login
+python -m assess run --config config/instances.yaml --out out
+```
+
+Open `out/apim-assessment.xlsx`. Check the **Coverage** sheet first: a skipped check means "unknown", not "fine".
+
+Other options: `pwsh ./Invoke-Assessment.ps1` (PowerShell 7), `python -m assess report --out out`
+(rebuild the workbook without calling Azure), `--modules 01,02,03` (run a subset).
+More in [docs/runbook.md](docs/runbook.md).
+
+## Use it with your coding assistant
+
+The repo ships the context a coding agent needs to run the assessment and explain the result. Open the
+repo in your assistant and ask, for example: *"Assess my API Management instances"*,
+*"Which findings should we fix this week?"* or *"Which v2 tier should prod move to, and how?"*
+
+| Assistant | Reads |
 | --- | --- |
-| Summary | Health per instance, findings by severity, recommended target, top actions |
-| Instances | SKU, scale, regions, zones, network, identities, TLS, diagnostics |
-| APIs | Every API, its type (REST, model, MCP, agent), provider and authentication |
-| AI governance | Per AI API: token limit, metrics, content safety, Entra auth, failover |
-| Security | Secrets storage (never values), subscriptions, products, exposure |
-| Drift | Differences between dev, test and prod |
-| Usage | Traffic, latency, errors, 429s, tokens, peak vs capacity |
-| Readiness | `ok`, `workaround` or `blocker` per feature and target |
-| Findings | Every finding, with columns for you to add owner, status and decision |
-| Migration | Suggested target, order and prerequisites per workload |
-| Context | Questions only you can answer: criticality, SLAs, constraints |
-| Coverage | What was checked, what was skipped and why |
+| GitHub Copilot (VS Code, CLI) | `.github/copilot-instructions.md`, `AGENTS.md`, skill in `.agents/skills/` |
+| Claude Code | `CLAUDE.md` (imports `AGENTS.md`), skill in `.claude/skills/` |
+| OpenAI Codex | `AGENTS.md`, skill in `.agents/skills/` |
 
-Findings are intended to include severity, evidence, a recommendation and a source link.
-Scores and target suggestions are heuristics, not guarantees or migration decisions.
-
-Also produced: `out/report.md` (short readable summary) and `out/findings.json` (raw data).
-
-See [`samples/`](samples/) for a workbook and summary generated from the lab, with identifiers replaced.
-
-## Getting started
-
-To run in Azure Cloud Shell, follow [docs/runbook.md](docs/runbook.md). Locally:
-
-You need Python 3.11 or later, Azure CLI, network access to Azure, and the read permissions
-in [docs/access.md](docs/access.md). The PowerShell wrapper additionally requires PowerShell 7.
-These commands run from the repository root.
-
-1. Create a virtual environment and install the dependencies:
-
-   ```sh
-   python3 -m venv .venv
-   source .venv/bin/activate
-   python -m pip install -r requirements.txt
-   ```
-
-   On Windows PowerShell, use `py -3 -m venv .venv`, then
-   `.venv\Scripts\Activate.ps1` and `python -m pip install -r requirements.txt`.
-
-2. Copy `config/instances.sample.yaml` to `config/instances.yaml` and replace the
-   fictional instance names, subscription IDs and resource groups. Keep this file private.
-3. Sign in with `az login` and verify the account and subscriptions are appropriate.
-4. Run the assessment and inspect the results:
-
-   ```sh
-   python -m assess run --config config/instances.yaml --out out
-   ```
-
-   Alternatively, from PowerShell 7 run `./Invoke-Assessment.ps1`. The wrapper checks
-   for Azure CLI and Python dependencies and may attempt a user-level pip install if
-   dependencies are missing.
-5. Open `out/apim-assessment.xlsx` and review the **Coverage** sheet and module statuses
-   alongside the findings. Missing permissions or failed checks can leave gaps.
-
-Run `python -m assess run --help` for options. To run selected modules, for example:
-
-```sh
-python -m assess run --modules 01,02,03 --out out/selected
-```
-
-Modules 03, 06 and 07 depend on successful collection by modules 01 and 02; drift (04)
-requires configuration from at least two instances. Use a fresh output directory for
-each run: an existing directory can contain results from earlier runs.
-
-To rebuild a report from an existing output directory without calling Azure:
-
-```sh
-python -m assess report --out out
-```
+The `azure-apim-advisor` skill ([`.agents/skills/azure-apim-advisor/SKILL.md`](.agents/skills/azure-apim-advisor/SKILL.md))
+walks the agent through prerequisites, building `config/instances.yaml`, running, checking coverage and
+explaining the three parts. It keeps the agent read-only: no Azure writes, no secret reads.
 
 ## Safe by design
 
-- **Assessment is intended to be read-only.** It sends ARM GET requests and Log Analytics
-  queries, and writes reports locally. Azure may record access and query activity.
-- **Redaction is best effort.** Policies and non-secret named values may contain credentials.
-  Do not assume every possible secret is detected; inspect outputs before sharing them.
-- **Outputs are sensitive.** Reports and intermediate JSON can contain resource identifiers,
-  configuration, endpoints and operational details. Protect them as customer data.
-- **Access and coverage vary.** Some failures are reported as skipped or failed; not every
-  missing nested resource is necessarily surfaced. Validate permissions and coverage.
-- `config/instances.yaml`, `out/` and `docs/*.pdf` are Git-ignored. Custom config/output
-  paths are not necessarily ignored. Never force-add sensitive files.
-
-The separate [`lab/`](lab/README.md) scripts **create, modify and delete Azure resources**,
-can incur charges, and deliberately configure insecure scenarios. They are not part of
-the read-only assessment.
+- **Read-only.** Only ARM GET, data-plane GET and Log Analytics queries. It never creates, changes or deletes anything.
+- **No secrets.** It records that a secret exists and where it is stored, never its value. Literal keys found in
+  policies are redacted.
+- **Reader roles.** See [docs/access.md](docs/access.md).
+- **Local output.** Nothing is sent anywhere. Treat `out/` as confidential: it describes your configuration.
+- **Fails soft.** A missing permission or data source skips that check and says why.
 
 ## What it checks
 
-| # | Area |
-| --- | --- |
-| 01 | Inventory: SKU, scale, regions, zones, network, identities, domains, TLS, diagnostics |
-| 02 | Configuration: APIs, products, backends, named values, policies, plus workload type of each API |
-| 03 | AI governance and identity: AI policies, caller and backend authentication, MCP checks |
-| 04 | Drift between environments |
-| 05 | Usage and sizing |
-| 06 | Security posture |
-| 07 | Target readiness: Premium v2 and Azure AI Gateway |
+| # | Module | What it looks at |
+| --- | --- | --- |
+| 01 | Inventory | SKU, units, regions, zones, network, identity, domains, TLS and ciphers, diagnostics |
+| 02 | Configuration | APIs, operations, products, subscriptions, backends, named values, policies; workload type per API |
+| 03 | AI governance | Token limits, token metrics, content safety, caller and backend identity, failover, MCP checks |
+| 04 | Drift | Differences between environments (needs two or more instances) |
+| 05 | Usage | Requests, latency, errors, 429s, tokens per model and caller, capacity |
+| 06 | Security | Secrets storage, keys and subscriptions, exposure, portal sign-up, TLS |
+| 07 | Target readiness | Recommended v2 tier per instance, v2 readiness per feature (ok, workaround, blocker), region availability, network plan; Azure AI Gateway fit |
+| 08 | Consumers | Foundry connections and agents, Container Apps, and callers in the logs: who calls what, and how |
 
 Rules live in `rules/*.yaml`, each with its Microsoft Learn source.
 
 ## Works with Microsoft's `migrate-apim`
 
-The [Azure AI Gateway plugin](https://github.com/Azure/aigateway) includes `migrate-apim`.
-The optional `--migrate-apim <path-to>/tools/migrate-apim` argument invokes its read-only
-`collect` command and stores the result alongside the assessment data. The **APIs** sheet then
-shows Microsoft's classification next to ours (column *AI Gateway tool view*); in the lab both
-agreed on every API. The assessment works without it. Review that tool's current behavior and
-permissions before enabling it.
-
-## Access
-
-| Role | Scope |
-| --- | --- |
-| Reader | APIM resource groups, and the VNet resource group if VNet-injected |
-| Log Analytics Reader | Workspace with APIM logs |
-| Reader (optional) | Subscription, for Defender for APIs and Azure AI Gateway region checks |
-
-Reader roles cannot call `listValue` or `listSecrets`, so secrets stay unreadable. Details and
-alternatives are in [docs/access.md](docs/access.md). These roles are a starting point, not a
-validated minimum: a Reader-only run has not been tested yet.
+The [Azure AI Gateway plugin](https://github.com/Azure/aigateway) includes `migrate-apim`, which inventories AI
+workloads and plans their move to Azure AI Gateway. Add `--migrate-apim <path>/tools/migrate-apim` to also run
+its read-only `collect`; the APIs sheet then shows Microsoft's classification next to ours. It is optional.
 
 ## Tested in the lab
 
-[`lab/`](lab/README.md) deploys three classic instances (Developer tier) with a Foundry model,
-MCP servers, REST APIs and deliberately different setups: **dev** messy, **uat** partial,
-**prod** hardened. A traffic script then produces normal calls, 429 bursts and errors.
+[`lab/`](lab/README.md) deploys a realistic setup in one region (UAE North, where Azure AI Gateway is not
+offered, like many customers today):
 
-Last end-to-end run:
+- **One classic Premium instance** in an external VNet, holding hardened, partial and legacy patterns side by
+  side: model APIs over Foundry, a third-party model, REST APIs, MCP servers, a self-hosted gateway.
+- **AI backends:** a Foundry project with `gpt-4.1-mini` and `gpt-4.1-nano`.
+- **AI consumers:** Foundry prompt agents (through an APIM connection with managed identity, through a key-based
+  connection, and one calling the model directly), a Foundry hosted agent, and two self-hosted agents on
+  Container Apps (managed identity, and a key in a plain environment variable).
 
-| | dev | uat | prod |
-| --- | --- | --- | --- |
-| APIs found (REST / model / MCP) | 7 (3 / 2 / 2) | 5 (2 / 1 / 2) | 6 (3 / 2 / 1) |
-| Distinct rules triggered | 29 | 13 | 13 |
-| Overall score | 65 | 85 | 87 |
-| Premium v2 readiness | blocker (self-hosted gateway) | ok | ok |
-| [Acceptance check](lab/expected-findings.yaml) | pass | pass | pass |
-
-- 73 findings from 179 read-only calls in about 5 to 6 minutes (including the optional `migrate-apim` view).
-- Microsoft's `migrate-apim` classified all 18 APIs the same way as this tool.
-- The lab exposed behaviour the docs don't make obvious, now handled by the tool:
-  - Backend credential values are hidden on read, so the tool reports "key (value hidden)"
-    instead of guessing whether it is a literal.
-  - A diagnostic setting alone logs nothing until Azure Monitor logging is enabled for APIs
-    (rule OBS-004).
-  - `validate-azure-ad-token` needs an audience or client application ID.
-  - Classic tiers report `developerPortalStatus: Disabled`; it only applies to v2 tiers.
-
-Check a lab run with `python lab/check.py out`.
+`python lab/check.py out` compares a run with the [expected findings](lab/expected-findings.yaml).
 
 ## Roadmap
 
-- [x] Inventory, configuration export, workload classification (aligned with `migrate-apim`)
-- [x] AI governance and identity, security, drift, usage, Premium v2 and AI Gateway readiness
-- [x] Excel workbook, summary report, lab and acceptance check
+- [x] Assess and harden: inventory, workload types, AI governance, security, usage, drift, consumers
+- [x] v2 upgrade sheet (right v2 tier per instance) and Azure AI Gateway sheet
+- [x] Lab with Foundry agents and self-hosted agents; acceptance check
 - [ ] Validate a Reader-only run and document the exact minimum roles
-- [ ] Lab coverage for Premium features: zones, multi-region, VNet injection
-- [ ] A2A agent APIs, unified model APIs and Foundry agent connections
-- [ ] Re-run tracking: carry owner and status forward, show progress between runs
+- [ ] A2A agent APIs and unified model APIs in the lab
+- [ ] Re-run tracking: carry owner and status forward between runs
 - [ ] Cost comparison per target from public Azure retail prices
+- [ ] Optional AI-assisted narrative and remediation drafts (see below)
+
+### Where AI could help (planned, opt-in)
+
+The assessment itself stays deterministic. AI could add value on top of its JSON output, with the customer's own
+model endpoint and only when they opt in: an executive narrative per instance, policy diffs drafted from findings,
+classification of ambiguous APIs and policy expressions, and a chat over the results.
 
 ## Out of scope
 
-Fixing findings, deploying a new gateway, or running a migration.
+Fixing findings, deploying gateways, or running migrations.
 
-## Contributing and licensing
+## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for local tests and safe contribution practices.
-No license has been specified yet; contact the repository owner before reuse or distribution.
+See [CONTRIBUTING.md](CONTRIBUTING.md). No license has been chosen yet; contact the owner before reuse.
 
 ## References
 
 - [API Management v2 tiers](https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview)
-- [API Management tier features](https://learn.microsoft.com/azure/api-management/api-management-features)
+- [Feature comparison of API Management tiers](https://learn.microsoft.com/azure/api-management/api-management-features)
 - [AI gateway capabilities in API Management](https://learn.microsoft.com/azure/api-management/genai-gateway-capabilities)
+- [Inject Premium v2 in a virtual network](https://learn.microsoft.com/azure/api-management/inject-vnet-v2)
 - [Azure AI Gateway](https://aka.ms/aigateway/docs)

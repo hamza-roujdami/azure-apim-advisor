@@ -7,3 +7,6 @@ __pycache__/
 .ruff_cache/
 docs/*.pdf
 .DS_Store
+.env
+.azure/
+lab/agents/hosted/**/.venv/

@@ -4,8 +4,8 @@
    that has the roles in [access.md](access.md).
 2. Get the code:
    ```bash
-   git clone https://github.com/hamza-roujdami/apim-ai-gateway-assess.git
-   cd apim-ai-gateway-assess
+   git clone https://github.com/hamza-roujdami/azure-apim-advisor.git
+   cd azure-apim-advisor
    pip install --user -r requirements.txt
    ```
 3. Describe your instances:

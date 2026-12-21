@@ -29,7 +29,6 @@ class Instance:
 class Config:
     instances: list[Instance]
     usage_window_days: int = 30
-    target_tier: str = "PremiumV2"
     extra: dict = field(default_factory=dict)
 
 
@@ -55,5 +54,8 @@ def load_config(path: str | Path) -> Config:
     return Config(
         instances=instances,
         usage_window_days=int(raw.get("usageWindowDays", 30)),
-        extra={"modelProviderHosts": raw.get("modelProviderHosts") or {}},
+        extra={
+            "modelProviderHosts": raw.get("modelProviderHosts") or {},
+            "consumerSubscriptions": raw.get("consumerSubscriptions") or [],
+        },
     )

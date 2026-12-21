@@ -1,7 +1,8 @@
-"""07 Target readiness: Premium v2 per feature, plus Azure AI Gateway fit for AI workloads."""
+"""07 Target readiness: the right v2 tier per classic instance, v2 feature readiness, and Azure AI Gateway fit."""
 
 from __future__ import annotations
 
+from assess import policy as pol
 from assess.azure import AccessError, ReadOnlyAzure
 from assess.rules import finding, load_rules
 
@@ -66,7 +67,143 @@ def ai_gateway_regions(az: ReadOnlyAzure, subscription_id: str) -> list[str] | N
     return []
 
 
-def run(az: ReadOnlyAzure, inst, inventory: dict, config: dict) -> dict:
+def sku_regions(az: ReadOnlyAzure, subscription_id: str) -> dict[str, list[str]] | None:
+    """API Management SKU name -> regions where the subscription can create it."""
+    try:
+        items = az.list(f"/subscriptions/{subscription_id}/providers/Microsoft.ApiManagement/skus", "2024-05-01")
+    except AccessError:
+        return None
+    out: dict[str, set[str]] = {}
+    for s in items:
+        if s.get("restrictions"):
+            continue
+        out.setdefault(s.get("name", ""), set()).update(l.lower().replace(" ", "") for l in s.get("locations", []))
+    return {k: sorted(v) for k, v in out.items()}
+
+
+V2_LABEL = {"BasicV2": "Basic v2", "StandardV2": "Standard v2", "PremiumV2": "Premium v2"}
+V2_RANK = {"BasicV2": 0, "StandardV2": 1, "PremiumV2": 2}
+CLASSIC_TO_V2 = {"Developer": "BasicV2", "Basic": "BasicV2", "Standard": "StandardV2", "Premium": "PremiumV2"}
+
+
+def recommend_tier(inv: dict) -> tuple[str, list[str]]:
+    """Pick the v2 tier that matches what the classic instance uses today."""
+    sku = inv.get("sku") or ""
+    tier = CLASSIC_TO_V2.get(sku, "StandardV2")
+    reasons = [f"Classic {sku} maps to {V2_LABEL[tier]}"]
+
+    def need(t: str, why: str):
+        nonlocal tier
+        if V2_RANK[t] > V2_RANK[tier]:
+            tier = t
+        reasons.append(why)
+
+    mode = inv.get("vnetType", "None")
+    if mode == "Internal":
+        need("PremiumV2", "internal VNet: private gateway needs VNet injection (Premium v2 only)")
+    elif mode == "External":
+        need("StandardV2", "external VNet: VNet integration for private backends (Standard v2 or Premium v2)")
+    if inv.get("privateEndpoints"):
+        need("StandardV2", "inbound private endpoints (Standard v2 or Premium v2)")
+    if (inv.get("capacity") or 1) > 10:
+        need("PremiumV2", f"{inv.get('capacity')} units: more than the 10-unit limit of Basic v2 and Standard v2")
+    if inv.get("zones"):
+        need("PremiumV2", "availability zones in use: zone redundancy is a Premium v2 capability")
+    if sku == "Premium" and tier == "PremiumV2" and len(reasons) == 1:
+        reasons.append(
+            "no Premium-only capability found (internal VNet, zones, >10 units): Standard v2 may be enough, confirm SLA and scale needs"
+        )
+    if sku == "Developer":
+        reasons.append("Developer has no SLA; Basic v2 is the v2 tier for development and test, with an SLA")
+    return tier, reasons
+
+
+def network_plan(inv: dict, tier: str) -> str:
+    mode = inv.get("vnetType", "None")
+    subnet = (inv.get("subnet") or {}).get("addressPrefix", "")
+    label = V2_LABEL[tier]
+    new_subnet = "Create a new dedicated subnet (the classic subnet stays in use during a side-by-side migration)."
+    if mode == "Internal":
+        return (
+            f"Classic internal VNet ({subnet}) -> {label} VNet injection: subnet delegated to Microsoft.ApiManagement/service, "
+            f"minimum /27, /24 recommended, set at creation; add a private DNS A record. {new_subnet}"
+        )
+    if mode == "External":
+        return (
+            f"Classic external VNet ({subnet}) -> {label} VNet integration keeps the gateway public and reaches private backends"
+            f"{' (or VNet injection for a private gateway)' if tier == 'PremiumV2' else ''}. {new_subnet}"
+        )
+    if inv.get("privateEndpoints"):
+        return f"Inbound private endpoints -> supported on {label}. Recreate the private endpoint and DNS for the new instance."
+    return f"No VNet -> {label} with public access" + (
+        "." if tier == "BasicV2" else ", or add VNet integration if backends become private."
+    )
+
+
+def sizing(inv: dict, usage: dict | None, tier: str) -> str:
+    units = inv.get("capacity") or 1
+    limit = 30 if tier == "PremiumV2" else 10
+    cap = ((usage or {}).get("metrics") or {}).get("Capacity") or {}
+    peak = cap.get("max")
+    base = f"Today: {inv.get('sku')} x {units} unit(s)" + (f", peak capacity {peak}%" if peak is not None else ", capacity not measured")
+    return f"{base}. Start {V2_LABEL[tier]} with {min(units, limit)} unit(s) and load test before cut-over; {V2_LABEL[tier]} scales to {limit} units."
+
+
+REVIEW_POLICIES = [
+    "set-body",
+    "return-response",
+    "rewrite-uri",
+    "send-request",
+    "cache-lookup",
+    "cache-store",
+    "find-and-replace",
+    "xml-to-json",
+    "json-to-xml",
+    "set-variable",
+    "choose",
+]
+
+
+def ai_gateway_fit(api: dict, xml: str, gov: dict, available) -> dict:
+    fam = api["family"]
+    target = {
+        "proxiedModelApi": "Model provider + models + alias",
+        "unifiedModelApi": "Model provider + models + alias",
+        "mcp": "MCP server (federation)",
+        "a2a": "Agent (not yet available on the target)",
+    }[fam]
+    carries, adds = [], []
+    if fam in ("proxiedModelApi", "unifiedModelApi"):
+        for key, label in (
+            ("tokenLimit", "Budgets & quotas"),
+            ("tokenMetrics", "Usage & cost tracking"),
+            ("contentSafety", "Content guardrails"),
+            ("backendPool", "Routing & failover"),
+        ):
+            (carries if gov.get(key) else adds).append(label)
+    if gov.get("callerAuth") == "entra":
+        carries.append("Identity & access (Entra)")
+    else:
+        adds.append("Identity & access: replace subscription keys with gateway keys or Entra RBAC")
+    expressions = xml.count("@(") + xml.count("@{")
+    custom = [p for p in REVIEW_POLICIES if pol.has_element(xml, p)]
+    review = []
+    if expressions:
+        review.append(f"{expressions} policy expression(s)")
+    if custom:
+        review.append("policies to re-create: " + ", ".join(custom))
+    if available is False:
+        verdict = "not offered in region"
+    elif fam == "a2a":
+        verdict = "not yet"
+    elif review:
+        verdict = "fit with changes"
+    else:
+        verdict = "fit"
+    return {"api": api["id"], "family": fam, "target": target, "carriesOver": carries, "toAdd": adds, "review": review, "verdict": verdict}
+
+
+def run(az: ReadOnlyAzure, inst, inventory: dict, config: dict, ai_rows: list[dict] | None = None, usage: dict | None = None) -> dict:
     rules = load_rules()
     rows, f = [], []
     worst = "ok"
@@ -86,19 +223,37 @@ def run(az: ReadOnlyAzure, inst, inventory: dict, config: dict) -> dict:
         if verdict in ("blocker", "workaround"):
             f.append(finding(key, inst, evidence, severity="high" if verdict == "blocker" else "medium", verdict=verdict))
 
-    regions = ai_gateway_regions(az, inst.subscription_id)
     loc = (inventory.get("location") or "").lower().replace(" ", "")
+    tier, reasons = recommend_tier(inventory)
+    skus = sku_regions(az, inst.subscription_id)
+    tier_available = None if skus is None else loc in skus.get(tier, [])
+    if tier_available is False:
+        f.append(finding("RDY-V2-REGION", inst, f"{V2_LABEL[tier]} is not offered in {inventory.get('location')} for this subscription."))
+
+    regions = ai_gateway_regions(az, inst.subscription_id)
     ai_available = None if regions is None else (loc in regions)
-    ai_apis = [a for a in config["apis"] if a["family"] in AI_FAMILIES]
+    gov = {r["api"]: r for r in (ai_rows or [])}
+    from assess.modules.m02_config import api_policy_xml
+
+    fits = [
+        ai_gateway_fit(a, api_policy_xml(a, config["policies"]), gov.get(a["id"], {}), ai_available)
+        for a in config["apis"]
+        if a["family"] in AI_FAMILIES
+    ]
     data = {
-        "premiumV2": {"verdict": worst, "features": rows},
-        "aiGateway": {
-            "regionAvailable": ai_available,
-            "regions": regions or [],
-            "candidates": [{"api": a["id"], "family": a["family"]} for a in ai_apis],
+        "v2": {
+            "targetTier": tier,
+            "target": V2_LABEL[tier],
+            "reasons": reasons,
+            "verdict": worst,
+            "regionAvailable": tier_available,
+            "networkPlan": network_plan(inventory, tier),
+            "sizing": sizing(inventory, usage, tier),
+            "features": rows,
         },
+        "aiGateway": {"regionAvailable": ai_available, "regions": regions or [], "candidates": fits},
     }
-    if ai_apis:
+    if fits:
         if ai_available is False:
             f.append(
                 finding("RDY-AIGW-REGION", inst, f"Azure AI Gateway is not offered in {inventory.get('location')} for this subscription.")
@@ -106,9 +261,7 @@ def run(az: ReadOnlyAzure, inst, inventory: dict, config: dict) -> dict:
         elif ai_available:
             f.append(
                 finding(
-                    "RDY-AIGW-FIT",
-                    inst,
-                    f"{len(ai_apis)} AI workload(s) are candidates for Azure AI Gateway in {inventory.get('location')}.",
+                    "RDY-AIGW-FIT", inst, f"{len(fits)} AI workload(s) are candidates for Azure AI Gateway in {inventory.get('location')}."
                 )
             )
     return {"data": data, "findings": f}

@@ -14,10 +14,10 @@ from pathlib import Path
 from assess import __version__
 from assess.azure import AccessError, ReadOnlyAzure
 from assess.config import load_config
-from assess.modules import m01_inventory, m02_config, m03_ai_policy, m04_drift, m05_usage, m06_security, m07_readiness
+from assess.modules import m01_inventory, m02_config, m03_ai_policy, m04_drift, m05_usage, m06_security, m07_readiness, m08_consumers
 from assess.rules import load_rules
 
-MODULES = ["01", "02", "03", "04", "05", "06", "07"]
+MODULES = ["01", "02", "03", "04", "05", "06", "07", "08"]
 
 
 def log(msg: str):
@@ -69,8 +69,8 @@ def _needs_base(base_ok: bool, fn):
     return skip
 
 
-def assess_instance(cfg, inst, out: Path, wanted: set[str], migrate_apim_dir: str) -> tuple[dict, int]:
-    """Run per-instance modules. Returns (02 data or {}, API call count)."""
+def assess_instance(cfg, inst, out: Path, wanted: set[str], migrate_apim_dir: str) -> tuple[dict, dict, dict, int]:
+    """Run per-instance modules. Returns (01 data, 02 data, 05 data, API call count); {} when unavailable."""
     log(f"\n{inst.name} ({inst.environment})")
     az = ReadOnlyAzure(inst.subscription_id)
     d = out / inst.name
@@ -87,21 +87,24 @@ def assess_instance(cfg, inst, out: Path, wanted: set[str], migrate_apim_dir: st
     conf = (res.get("02") or {}).get("data") or {}
     base_ok = (res.get("01") or {}).get("status") == "ok" and (res.get("02") or {}).get("status") == "ok"
 
+    ai_rows: list[dict] = []
     if "03" in wanted:
-        write(
-            d / "03-ai-policy-scan.json",
-            run_module("03-ai-policy-scan", inst, _needs_base(base_ok, lambda: m03_ai_policy.run(inst, inv, conf))),
-        )
+        r03 = run_module("03-ai-policy-scan", inst, _needs_base(base_ok, lambda: m03_ai_policy.run(inst, inv, conf)))
+        ai_rows = (r03.get("data") or {}).get("rows", [])
+        write(d / "03-ai-policy-scan.json", r03)
+    usage: dict = {}
     if "05" in wanted:
-        write(d / "05-usage.json", run_module("05-usage", inst, lambda: m05_usage.run(az, inst, inv, cfg.usage_window_days)))
+        r05 = run_module("05-usage", inst, lambda: m05_usage.run(az, inst, inv, cfg.usage_window_days))
+        usage = r05.get("data") or {}
+        write(d / "05-usage.json", r05)
     if "06" in wanted:
         write(d / "06-security.json", run_module("06-security", inst, _needs_base(base_ok, lambda: m06_security.run(inst, inv, conf))))
     if "07" in wanted:
         write(
             d / "07-target-readiness.json",
-            run_module("07-target-readiness", inst, _needs_base(base_ok, lambda: m07_readiness.run(az, inst, inv, conf))),
+            run_module("07-target-readiness", inst, _needs_base(base_ok, lambda: m07_readiness.run(az, inst, inv, conf, ai_rows, usage))),
         )
-    return conf, az.calls
+    return inv, conf, usage, az.calls
 
 
 def cmd_run(args) -> int:
@@ -111,11 +114,15 @@ def cmd_run(args) -> int:
     out.mkdir(parents=True, exist_ok=True)
     wanted = set(args.modules.split(",")) if args.modules else set(MODULES)
     run = {"toolVersion": __version__, "startedAt": now(), "instances": [], "apiCalls": 0}
-    configs = {}
+    configs, inventories, usages = {}, {}, {}
     for inst in cfg.instances:
-        conf, calls = assess_instance(cfg, inst, out, wanted, args.migrate_apim)
+        inv, conf, usage, calls = assess_instance(cfg, inst, out, wanted, args.migrate_apim)
         if conf:
             configs[inst.name] = conf
+        if inv:
+            inventories[inst.name] = inv
+        if usage:
+            usages[inst.name] = usage
         run["apiCalls"] += calls
         run["instances"].append({"name": inst.name, "environment": inst.environment})
 
@@ -132,6 +139,19 @@ def cmd_run(args) -> int:
                 "findings": [],
             }
         write(out / "_all" / "04-drift.json", drift)
+
+    if "08" in wanted:
+        if inventories:
+            az = ReadOnlyAzure(cfg.instances[0].subscription_id)
+            cons = run_module(
+                "08-consumers",
+                None,
+                lambda: m08_consumers.run(az, cfg.instances, inventories, configs, usages, cfg.extra.get("consumerSubscriptions")),
+            )
+            run["apiCalls"] += az.calls
+        else:
+            cons = {"module": "08-consumers", "status": "skipped", "reason": "needs 01-inventory", "data": {}, "findings": []}
+        write(out / "_all" / "08-consumers.json", cons)
 
     run["finishedAt"] = now()
     write(out / "run.json", run)

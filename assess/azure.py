@@ -97,6 +97,10 @@ class ReadOnlyAzure:
             next_link = page.get("nextLink")
         return items
 
+    def get_data(self, url: str, resource: str) -> dict:
+        """GET on a data-plane endpoint (for example Foundry agents). Same read-only rules."""
+        return self._send("GET", url, resource)
+
     def kql(self, workspace_customer_id: str, query: str, timespan: str) -> list[dict]:
         """Run a read-only KQL query. Returns rows as dicts."""
         url = f"{LOGS}/v1/workspaces/{workspace_customer_id}/query"

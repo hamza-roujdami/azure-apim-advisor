@@ -1,15 +1,18 @@
-# Findings each lab environment must produce (must) and must not produce (mustNot).
+# Findings the lab must produce (must) and must not produce (mustNot), per environment.
+# The lab is one classic Premium instance (environment "prod") holding hardened, partial and legacy patterns.
 # Run: python lab/check.py out
-dev:
-  must: [SEC-001, SEC-002, SEC-003, SEC-005, SEC-006, SEC-007, SEC-008, SEC-009, SEC-010, SEC-015, SEC-018,
-         OBS-001, OBS-003, AI-001, AI-002, AI-003, AI-004, AI-005, AI-008, AI-010,
-         RDY-SHGW, RDY-CIPHERS, RDY-CACERTS]
-  mustNot: [REL-001]
-uat:
-  must: [AI-004, AI-007, AI-003, SEC-015, DRIFT-001, USE-001]
-  mustNot: [AI-001, AI-002, AI-005, SEC-001, SEC-003, SEC-005, SEC-008, OBS-001, RDY-SHGW]
 prod:
-  must: [REL-001, SEC-014, DRIFT-001, USE-001]
-  mustNot: [SEC-001, SEC-002, SEC-003, SEC-005, SEC-008, SEC-010, OBS-001, OBS-002, OBS-004, RDY-SHGW]
+  must:
+    # Security
+    [SEC-001, SEC-002, SEC-003, SEC-005, SEC-006, SEC-007, SEC-008, SEC-009, SEC-010, SEC-014, SEC-015, SEC-018,
+    # Reliability and observability
+     REL-002, OBS-003, USE-001,
+    # AI governance and identity (partial and legacy model APIs, MCP servers)
+     AI-001, AI-002, AI-003, AI-004, AI-007, AI-008, AI-010,
+    # Consumers
+     CON-001, CON-002, CON-003, CON-004,
+    # Readiness
+     RDY-SHGW, RDY-CIPHERS, RDY-CACERTS, RDY-VNET, RDY-AIGW-REGION]
+  mustNot: [OBS-001, OBS-002, OBS-004, REL-001, RDY-V2-REGION]
   mustNotOnAsset:
     azure-openai: [AI-001, AI-002, AI-003, AI-004, AI-005, AI-006]

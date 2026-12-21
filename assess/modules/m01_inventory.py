@@ -92,6 +92,12 @@ def run(az: ReadOnlyAzure, inst) -> dict:
         "identity": (svc.get("identity") or {}).get("type") or "None",
         "customDomains": len([h for h in hostnames if h["hostName"] and not h["hostName"].endswith(".azure-api.net")]),
         "hostnames": hostnames,
+        "gatewayHosts": sorted(
+            {h["hostName"].lower() for h in hostnames if h.get("type") == "Proxy" and h.get("hostName")}
+            | {u.split("://")[-1].split("/")[0].lower() for u in (p.get("gatewayUrl"), p.get("gatewayRegionalUrl")) if u}
+        ),
+        "publicIps": p.get("publicIPAddresses") or [],
+        "privateIps": p.get("privateIPAddresses") or [],
         # developerPortalStatus only applies to v2 tiers; the classic portal is always deployed.
         "developerPortalStatus": (p.get("developerPortalStatus") or "Enabled") if str(sku.get("name", "")).endswith("V2") else "Enabled",
         "legacyProtocols": [label for k, label in LEGACY_PROTOCOLS.items() if custom.get(k)],

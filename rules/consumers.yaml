@@ -1,0 +1,49 @@
+# Consumer rules: who calls the gateway and how.
+
+- id: CON-001
+  area: Consumers
+  title: Foundry connection uses an API key to reach the gateway
+  severity: medium
+  quickWin: false
+  recommendation: Switch the Foundry connection to the project managed identity (or agent identity) and validate the Microsoft Entra token in API Management, so each project or agent is identified.
+  learnUrl: https://learn.microsoft.com/azure/foundry/agents/how-to/ai-gateway
+
+- id: CON-002
+  area: Consumers
+  title: AI agent bypasses the gateway
+  severity: medium
+  quickWin: false
+  recommendation: Route the agent's model and tool calls through the gateway (an API Management connection for models, gateway-hosted MCP servers for tools) so limits, metrics and guardrails apply.
+  learnUrl: https://learn.microsoft.com/azure/foundry/agents/how-to/ai-gateway
+
+- id: CON-003
+  area: Consumers
+  title: App keeps a credential in a plain environment variable
+  severity: high
+  quickWin: true
+  recommendation: Move the value to a Container Apps secret or Key Vault reference, or better, call the gateway with the app's managed identity and drop the key.
+  learnUrl: https://learn.microsoft.com/azure/container-apps/manage-secrets
+
+- id: CON-004
+  area: Consumers
+  title: Active subscription key with no traffic
+  severity: low
+  quickWin: true
+  recommendation: Confirm the owner still needs this key; suspend or delete unused keys before migrating.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-subscriptions
+
+- id: CON-005
+  area: Consumers
+  title: API with no traffic in the assessment window
+  severity: info
+  quickWin: false
+  recommendation: Confirm whether the API is still needed. Retiring unused APIs reduces the scope of a migration.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-use-azure-monitor
+
+- id: CON-006
+  area: Consumers
+  title: Traffic that cannot be attributed to a consumer
+  severity: info
+  quickWin: false
+  recommendation: Require a subscription key or a Microsoft Entra token on every API, and emit the caller's app ID as a token-metric dimension, so every call maps to a known consumer.
+  learnUrl: https://learn.microsoft.com/azure/api-management/llm-emit-token-metric-policy

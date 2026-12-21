@@ -157,7 +157,7 @@
   title: Production on the Developer tier
   severity: high
   quickWin: false
-  recommendation: Developer tier has no SLA. Move production to a tier with an SLA (Premium or Premium v2).
+  recommendation: Developer tier has no SLA. Move production to a tier with an SLA (a classic production tier or a v2 tier).
   learnUrl: https://learn.microsoft.com/azure/api-management/api-management-features
 
 - id: REL-002
@@ -173,7 +173,7 @@
   title: Production tier without zones or multi-region
   severity: medium
   quickWin: false
-  recommendation: Basic and Standard cannot use zones or multiple regions. Consider Premium or Premium v2 for production resilience.
+  recommendation: Basic and Standard cannot use zones or multiple regions. Consider Premium, or Premium v2 with zone redundancy, for production resilience.
   learnUrl: https://learn.microsoft.com/azure/api-management/api-management-features
 
 - id: REL-004

@@ -12,7 +12,7 @@ from assess.rules import SEVERITY_ORDER
 
 AI_FAMILIES = {"proxiedModelApi", "unifiedModelApi", "mcp", "a2a"}
 PILLARS = {
-    "Security": {"Security", "Identity"},
+    "Security": {"Security", "Identity", "Consumers"},
     "AI governance": {"AI governance"},
     "Reliability": {"Reliability", "Usage"},
     "Observability": {"Observability"},
@@ -66,15 +66,17 @@ def load(out_dir: str | Path) -> dict:
                 mods[f.stem] = json.loads(f.read_text())
         instances.append({**inst, "modules": mods})
     drift = _load(out / "_all" / "04-drift.json")
+    consumers = _load(out / "_all" / "08-consumers.json")
 
     findings = [x for i in instances for m in i["modules"].values() for x in m.get("findings", [])]
-    if drift:
-        findings += drift.get("findings", [])
+    for glob in (drift, consumers):
+        if glob:
+            findings += glob.get("findings", [])
     findings.sort(key=lambda x: (SEVERITY_ORDER.get(x["severity"], 9), x["instance"], x["ruleId"], x["asset"]))
 
-    model = {"run": run, "instances": instances, "drift": drift, "findings": findings}
+    model = {"run": run, "instances": instances, "drift": drift, "consumers": consumers, "findings": findings}
     model["scores"] = {i["name"]: scores([f for f in findings if f["instance"] == i["name"]]) for i in instances}
-    model["apis"] = api_rows(instances, findings, out)
+    model["apis"] = api_rows(instances, findings, out, (consumers or {}).get("data") or {})
     return model
 
 
@@ -100,14 +102,6 @@ def scores(findings: list[dict]) -> dict:
     return result
 
 
-def target_for(family: str, pv2_verdict: str, aigw_available) -> str:
-    if family in AI_FAMILIES and aigw_available:
-        return "Azure AI Gateway"
-    if pv2_verdict == "blocker":
-        return "Stay on classic (harden)"
-    return "Premium v2"
-
-
 def migrate_apim_view(out_dir: Path, instance: str) -> dict[str, str]:
     """API id -> family as seen by Microsoft's migrate-apim inventory, when it was run."""
     p = out_dir / instance / "migrate-apim-inventory.json"
@@ -125,37 +119,50 @@ def migrate_apim_view(out_dir: Path, instance: str) -> dict[str, str]:
     return view
 
 
-def api_rows(instances: list[dict], findings: list[dict], out_dir: Path | None = None) -> list[dict]:
+def api_rows(instances: list[dict], findings: list[dict], out_dir: Path | None = None, cons: dict | None = None) -> list[dict]:
+    """One row per API with consumers, traffic and the outlook for each target."""
+    cons = cons or {}
     rows = []
     for inst in instances:
         msft = migrate_apim_view(out_dir, inst["name"]) if out_dir else {}
         cfg = mod(inst, "02-config-export")
         rdy = mod(inst, "07-target-readiness")
+        usage = mod(inst, "05-usage")
         ai = {r["api"]: r for r in mod(inst, "03-ai-policy-scan").get("rows", [])}
-        aigw = (rdy.get("aiGateway") or {}).get("regionAvailable")
-        features = (rdy.get("premiumV2") or {}).get("features", [])
+        fits = {c["api"]: c for c in (rdy.get("aiGateway") or {}).get("candidates", [])}
+        features = (rdy.get("v2") or {}).get("features", [])
         # The self-hosted gateway only blocks the APIs deployed to it; other features apply instance-wide.
         on_shgw = {api for apis in (cfg.get("selfHostedGatewayApis") or {}).values() for api in apis}
         shared = [r for r in features if r["ruleId"] != "RDY-SHGW"]
         workarounds = [r["feature"] for r in shared if r["verdict"] in ("workaround", "blocker")]
         base_verdict = max((r["verdict"] for r in shared if r["verdict"] != "check"), key=VERDICT_RANK.get, default="ok")
+        if (rdy.get("v2") or {}).get("regionAvailable") is False:
+            base_verdict = "blocker"
+        requests = {r.get("ApiId"): r.get("requests", 0) for r in (usage.get("queries") or {}).get("topApis", [])}
+        logged = bool((usage.get("queries") or {}).get("topApis"))
         for a in cfg.get("apis", []):
             api_findings = [f for f in findings if f["instance"] == inst["name"] and f["asset"] == a["id"]]
             highs = [f for f in api_findings if f["severity"] == "high"]
             pv2 = "blocker" if a["id"] in on_shgw else base_verdict
-            target = target_for(a["family"], pv2, aigw)
-            if target.startswith("Stay"):
-                wave = 3
-            elif highs or (target == "Premium v2" and pv2 == "workaround"):
-                wave = 2
+            unused = logged and a["id"] not in requests
+            if unused:
+                wave = "confirm or retire"
+            elif pv2 == "blocker":
+                wave = "stay on classic"
+            elif highs or pv2 == "workaround":
+                wave = "wave 2"
             else:
-                wave = 1
+                wave = "wave 1"
             prereq = [f"Fix: {f['title']}" for f in highs]
             if a["id"] in on_shgw:
                 prereq.append("Blocker: deployed to a self-hosted gateway")
-            if target == "Premium v2":
-                prereq += [f"Plan: {w}" for w in workarounds]
+            prereq += [f"Plan: {w}" for w in workarounds]
+            who = sorted(
+                {c["consumer"] for c in cons.get("consumers", []) if c["instance"] == inst["name"] and a["id"] in c.get("apis", [])}
+                | {t["caller"] for t in cons.get("traffic", []) if t["instance"] == inst["name"] and t["api"] == a["id"]}
+            )
             r = ai.get(a["id"], {})
+            fit = fits.get(a["id"])
             rows.append(
                 {
                     "instance": inst["name"],
@@ -172,11 +179,14 @@ def api_rows(instances: list[dict], findings: list[dict], out_dir: Path | None =
                     "subscriptionRequired": a["subscriptionRequired"],
                     "callerAuth": r.get("callerAuth") or ("subscriptionKey" if a["subscriptionRequired"] else "anonymous"),
                     "backendAuth": r.get("backendAuth", ""),
+                    "requests": requests.get(a["id"], 0 if logged else None),
+                    "consumers": ", ".join(who),
                     "findings": len(api_findings),
                     "highFindings": len(highs),
-                    "target": target,
+                    "v2Verdict": pv2,
                     "wave": wave,
                     "prerequisites": "; ".join(dict.fromkeys(prereq)),
+                    "aigw": fit or {},
                     "migrateApimView": msft.get(a["id"], "") if msft else "",
                 }
             )
