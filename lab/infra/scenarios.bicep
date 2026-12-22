@@ -1,10 +1,13 @@
-// Lab scenarios on one classic Premium instance: hardened, partial and legacy patterns side by side.
+// Lab scenarios on one classic instance: hardened, partial and legacy patterns side by side.
 // LAB ONLY. All names are fictional. Fake keys are not real credentials.
 
 param apimName string
 param foundryName string
 param kvName string
 param appiName string
+
+@description('Self-hosted gateway scenario (classic Developer and Premium only).')
+param selfHostedGateway bool = false
 
 var fakeLiteralKey = 'sk-contosolabfake0000000000000000000000'
 var fakePartnerKey = 'Q29udG9zb0xhYkZha2VQYXJ0bmVyS2V5MDAwMDAwMDAwMDAwMDAwMA==' // fake value to trigger detection, not a credential gitleaks:allow
@@ -346,18 +349,20 @@ resource legacyProduct 'Microsoft.ApiManagement/service/products@2025-09-01-prev
   properties: { displayName: 'Legacy apps', subscriptionRequired: true, approvalRequired: true, subscriptionsLimit: 10, state: 'published' }
 }
 
-resource aiAppsApis 'Microsoft.ApiManagement/service/products/apiLinks@2025-09-01-preview' = [for api in [ 'azure-openai-team', 'orders-api', 'orders-mcp' ]: {
+@batchSize(1)
+resource aiAppsApis 'Microsoft.ApiManagement/service/products/apiLinks@2025-09-01-preview' = [for api in [ 'azure-openai-team', 'orders-mcp' ]: {
   parent: aiApps
   name: api
   properties: { apiId: '${apim.id}/apis/${api}' }
   dependsOn: [ modelApi, ordersApi, ordersMcp ]
 }]
 
+@batchSize(1)
 resource legacyApis 'Microsoft.ApiManagement/service/products/apiLinks@2025-09-01-preview' = [for api in [ 'azure-openai-legacy', 'partner-llm', 'invoices-api', 'orders-api' ]: {
   parent: legacyProduct
   name: api
   properties: { apiId: '${apim.id}/apis/${api}' }
-  dependsOn: [ modelApi, partnerApi, invoicesApi, ordersApi ]
+  dependsOn: [ modelApi, partnerApi, invoicesApi, ordersApi, aiAppsApis ]
 }]
 
 resource subTeam 'Microsoft.ApiManagement/service/subscriptions@2025-09-01-preview' = {
@@ -370,28 +375,31 @@ resource subLegacy 'Microsoft.ApiManagement/service/subscriptions@2025-09-01-pre
   parent: apim
   name: 'legacy-app'
   properties: { displayName: 'Legacy bot', scope: legacyProduct.id, state: 'active', allowTracing: true }
+  dependsOn: [ subTeam ]
 }
 
 resource subAll 'Microsoft.ApiManagement/service/subscriptions@2025-09-01-preview' = {
   parent: apim
   name: 'all-apis-key'
   properties: { displayName: 'Shared key for everything', scope: '${apim.id}/apis', state: 'active' }
+  dependsOn: [ subLegacy ]
 }
 
 resource subUnused 'Microsoft.ApiManagement/service/subscriptions@2025-09-01-preview' = {
   parent: apim
   name: 'old-pilot'
   properties: { displayName: 'Old pilot (unused)', scope: aiApps.id, state: 'active', ownerId: '${apim.id}/users/1' }
+  dependsOn: [ subAll ]
 }
 
 // ---------- Platform features ----------
-resource shgw 'Microsoft.ApiManagement/service/gateways@2024-05-01' = {
+resource shgw 'Microsoft.ApiManagement/service/gateways@2024-05-01' = if (selfHostedGateway) {
   parent: apim
   name: 'factory-gw'
   properties: { locationData: { name: 'Factory floor (fictional)' }, description: 'Self-hosted gateway placeholder for the lab' }
 }
 
-resource shgwApi 'Microsoft.ApiManagement/service/gateways/apis@2024-05-01' = {
+resource shgwApi 'Microsoft.ApiManagement/service/gateways/apis@2024-05-01' = if (selfHostedGateway) {
   parent: shgw
   name: 'invoices-api'
   properties: {}

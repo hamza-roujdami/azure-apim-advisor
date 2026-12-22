@@ -112,9 +112,11 @@ def _findings(inst, d: dict) -> list[dict]:
     f = []
     totals = (d["queries"].get("totals") or [{}])[0] if d["queries"].get("totals") else {}
     req = totals.get("requests") or 0
+    for api in d["queries"].get("topApis") or []:
+        n, r429 = api.get("requests") or 0, api.get("r429") or 0
+        if r429 >= 5 and r429 / max(n, 1) > 0.02:
+            f.append(finding("USE-001", inst, f"{r429} of {n} requests ({100 * r429 / n:.1f}%) returned 429.", asset=api.get("ApiId", "")))
     if req:
-        if (totals.get("r429") or 0) / req > 0.01:
-            f.append(finding("USE-001", inst, f"{totals['r429']} of {req} requests ({100 * totals['r429'] / req:.1f}%) returned 429."))
         if (totals.get("e5xx") or 0) / req > 0.01:
             f.append(finding("USE-003", inst, f"{totals['e5xx']} of {req} requests ({100 * totals['e5xx'] / req:.1f}%) returned 5xx."))
     cap = (d.get("metrics") or {}).get("Capacity")

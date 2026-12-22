@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from openpyxl import Workbook
@@ -10,10 +11,32 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from assess import policy as pol
 from assess.modules.m02_config import provider_for
 from assess.report.model import CONTEXT_QUESTIONS, FAMILY_LABEL, PILLARS, SCORING_NOTE, mod
 
 NAVY = "1F3864"
+_POLICY_TAG = re.compile(r"<([a-z][a-z0-9-]*)[\s/>]")
+_STRUCTURAL = {
+    "policies",
+    "inbound",
+    "backend",
+    "outbound",
+    "on-error",
+    "base",
+    "fragment",
+    "value",
+    "dimension",
+    "audiences",
+    "audience",
+    "categories",
+    "category",
+    "set-status",
+    "client-application-ids",
+    "application-id",
+    "required-claims",
+    "claim",
+}
 FILL = {
     "high": "F8CBAD",
     "medium": "FFE699",
@@ -413,6 +436,49 @@ def build(model: dict, path: str):
             )
     table(ws, ["Instance", "Backend", "Type", "Host", "Provider", "Auth", "Pool members", "Circuit breaker", "Used by APIs"], rows)
     W(ws, [28, 26, 9, 40, 18, 22, 30, 9, 30])
+
+    # Policies
+    ws = wb.create_sheet("Policies")
+    rows = []
+    for i in insts:
+        cfg = mod(i, "02-config-export")
+        fam = {a["api"]: a["familyLabel"] for a in apis if a["instance"] == i["name"]}
+        for key, xml in sorted((cfg.get("policies") or {}).items()):
+            scope, _, target = key.partition(":")
+            elements = sorted(set(_POLICY_TAG.findall(xml)) - _STRUCTURAL)
+            api = target.split("/")[0] if scope in ("api", "op") else ""
+            rows.append(
+                [
+                    i["name"],
+                    {"op": "operation", "global": "all APIs"}.get(scope, scope),
+                    target,
+                    fam.get(api, ""),
+                    ", ".join(elements),
+                    len(elements),
+                    xml.count("@(") + xml.count("@{"),
+                    ", ".join(a.get("fragment-id", "") for a in pol.element_attrs(xml, "include-fragment")),
+                    "context.Response.Body" in xml,
+                    "<redacted>" in xml,
+                ]
+            )
+    table(
+        ws,
+        [
+            "Instance",
+            "Scope",
+            "Target",
+            "Workload type",
+            "Policies used",
+            "Count",
+            "Expressions",
+            "Fragments",
+            "Reads response body",
+            "Had a literal credential (redacted)",
+        ],
+        rows,
+        color_cols=(),
+    )
+    W(ws, [28, 12, 34, 18, 80, 7, 11, 18, 12, 14])
 
     # 6. AI governance
     ws = wb.create_sheet("AI governance")
@@ -831,6 +897,7 @@ def _premium_v2_sheet(wb, model):
     pv2 = [mod(i, "07-target-readiness").get("v2") or {} for i in insts]
     blockers = sorted({x["feature"] for p in pv2 for x in p.get("features", []) if x["verdict"] == "blocker"})
     domains = sum(mod(i, "01-inventory").get("customDomains") or 0 for i in insts)
+    grants = sum(len(p.get("identityGrants") or []) for p in pv2)
     steps = [
         [
             "1",
@@ -842,27 +909,35 @@ def _premium_v2_sheet(wb, model):
             "2",
             "Put configuration in source control",
             ("Git configuration in use; " if git else "") + f"{drift_rows} drift row(s) between environments. "
-            "Export with the APIOps extractor and deploy from a pipeline",
+            "Run `apiops extract` (APIOps CLI, https://github.com/Azure/apiops-cli) on the classic instance, review the artifacts in Git, "
+            "then publish them to the v2 instance from a pipeline",
             "to do",
         ],
         ["3", "Resolve blockers", "Blockers: " + (", ".join(blockers) if blockers else "none"), "blocked" if blockers else "done"],
-        ["4", "Prepare the network", "; ".join(sorted({p.get("networkPlan", "") for p in pv2})), "to do"],
-        ["5", "Create the v2 instance side by side", "; ".join(sorted({p.get("sizing", "") for p in pv2})), "to do"],
         [
-            "6",
+            "4",
+            "Re-grant the gateway identity",
+            f"The v2 instance gets a new managed identity. The classic identity holds {grants} role assignment(s) "
+            "(Key Vault, Foundry, storage...) that must be granted again before configuration is published",
+            "to do" if grants else "done",
+        ],
+        ["5", "Prepare the network", "; ".join(sorted({p.get("networkPlan", "") for p in pv2})), "to do"],
+        ["6", "Create the v2 instance side by side", "; ".join(sorted({p.get("sizing", "") for p in pv2})), "to do"],
+        [
+            "7",
             "Deploy configuration and test",
             f"{sum(a['wave'] == 'wave 1' for a in apis)} API(s) in wave 1, {sum(a['wave'] == 'wave 2' for a in apis)} in wave 2, "
             f"{sum(a['wave'] == 'confirm or retire' for a in apis)} to confirm or retire",
             "to do",
         ],
         [
-            "7",
+            "8",
             "Repoint consumers",
             f"{len([c for c in cons if c['instance']])} known consumer(s) call the gateway (see section 4)",
             "to do",
         ],
         [
-            "8",
+            "9",
             "Cut over and retire classic",
             f"{domains} custom domain(s): keep the same host name to avoid client changes; retire classic after validation",
             "to do",
@@ -896,7 +971,30 @@ def _premium_v2_sheet(wb, model):
         title="4. Per API plan",
         color_cols=(1, 8),
     )
-    # 4. Consumers
+    r = table(
+        ws,
+        ["Instance", "Role held by the classic identity", "Scope type", "Scope", "Action"],
+        [
+            [i["name"], g["role"], g["scopeType"], g["scopeName"], "Grant the same role to the v2 instance identity"]
+            for i in insts
+            for g in ((mod(i, "07-target-readiness").get("v2") or {}).get("identityGrants") or [])
+        ],
+        start_row=r,
+        title="5. Identity: role assignments to re-create",
+    )
+    r = table(
+        ws,
+        ["Instance", "Category", "Impact", "Azure Advisor says", "Solution", "Learn more"],
+        [
+            [i["name"], a["category"], a["impact"], a["problem"], a["solution"], a["learnUrl"]]
+            for i in insts
+            for a in ((mod(i, "07-target-readiness").get("v2") or {}).get("advisor") or [])
+        ],
+        start_row=r,
+        title="6. Azure Advisor recommendations (includes API Management breaking changes)",
+        link_cols=(6,),
+    )
+    # 7. Consumers
     table(
         ws,
         ["Consumer", "Type", "Instance", "How it connects", "Change at cut-over"],
@@ -912,7 +1010,7 @@ def _premium_v2_sheet(wb, model):
             if c["instance"]
         ],
         start_row=r,
-        title="5. Consumers to repoint",
+        title="7. Consumers to repoint",
     )
     W(ws, [30, 34, 40, 46, 60, 12, 40, 30, 50])
 

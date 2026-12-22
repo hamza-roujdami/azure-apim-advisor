@@ -31,7 +31,7 @@ for r in $(seq "$ROUNDS"); do
     for _ in $(seq 5); do call POST "$GW/openai-team/$MODEL_PATH" "api-key: $TEAM" "$CHAT"; done
     for _ in $(seq 5); do call POST "$GW/openai-legacy/$MODEL_PATH" "api-key: $LEGACY" "$CHAT"; done
     for _ in $(seq 3); do call POST "$GW/partner-llm/v1/chat/completions" "Ocp-Apim-Subscription-Key: $ALL" "$CHAT"; done
-    for _ in $(seq 25); do call GET "$GW/orders/orders" "Ocp-Apim-Subscription-Key: $TEAM"; done   # burst: 429 after 10
+    for _ in $(seq 25); do call GET "$GW/orders/orders" "Ocp-Apim-Subscription-Key: $LEGACY"; done   # burst: 429 after 10
     for _ in $(seq 5); do call GET "$GW/status/"; done
     for _ in $(seq 3); do call GET "$GW/invoices/invoices" "Ocp-Apim-Subscription-Key: $LEGACY"; done
   } | sort | uniq -c

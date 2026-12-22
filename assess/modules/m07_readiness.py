@@ -123,15 +123,16 @@ def network_plan(inv: dict, tier: str) -> str:
     subnet = (inv.get("subnet") or {}).get("addressPrefix", "")
     label = V2_LABEL[tier]
     new_subnet = "Create a new dedicated subnet (the classic subnet stays in use during a side-by-side migration)."
+    delegation = "Microsoft.ApiManagement/service" if tier == "PremiumV2" else "Microsoft.Web/serverFarms"
     if mode == "Internal":
         return (
-            f"Classic internal VNet ({subnet}) -> {label} VNet injection: subnet delegated to Microsoft.ApiManagement/service, "
+            f"Classic internal VNet ({subnet}) -> {label} VNet injection: subnet delegated to {delegation}, "
             f"minimum /27, /24 recommended, set at creation; add a private DNS A record. {new_subnet}"
         )
     if mode == "External":
         return (
-            f"Classic external VNet ({subnet}) -> {label} VNet integration keeps the gateway public and reaches private backends"
-            f"{' (or VNet injection for a private gateway)' if tier == 'PremiumV2' else ''}. {new_subnet}"
+            f"Classic external VNet ({subnet}) -> {label} VNet integration (subnet delegated to {delegation}) keeps the gateway public "
+            f"and reaches private backends{' (or VNet injection for a private gateway)' if tier == 'PremiumV2' else ''}. {new_subnet}"
         )
     if inv.get("privateEndpoints"):
         return f"Inbound private endpoints -> supported on {label}. Recreate the private endpoint and DNS for the new instance."
@@ -203,6 +204,61 @@ def ai_gateway_fit(api: dict, xml: str, gov: dict, available) -> dict:
     return {"api": api["id"], "family": fam, "target": target, "carriesOver": carries, "toAdd": adds, "review": review, "verdict": verdict}
 
 
+def advisor(az: ReadOnlyAzure, rid: str) -> list[dict] | None:
+    """Azure Advisor recommendations for the instance, including API Management breaking-change notices."""
+    try:
+        items = az.list(f"{rid}/providers/Microsoft.Advisor/recommendations", "2023-01-01")
+    except AccessError:
+        return None
+    out = []
+    for r in items:
+        p = r.get("properties") or {}
+        sd = p.get("shortDescription") or {}
+        out.append(
+            {
+                "category": p.get("category", ""),
+                "impact": p.get("impact", ""),
+                "problem": sd.get("problem", ""),
+                "solution": sd.get("solution", ""),
+                "learnUrl": p.get("learnMoreLink", ""),
+            }
+        )
+    return out
+
+
+def identity_grants(az: ReadOnlyAzure, sub: str, principal_id: str) -> list[dict] | None:
+    """Role assignments held by the classic instance's system identity: each must be granted again to the v2 identity."""
+    if not principal_id:
+        return []
+    try:
+        items = az.list(
+            f"/subscriptions/{sub}/providers/Microsoft.Authorization/roleAssignments",
+            "2022-04-01",
+            {"$filter": f"assignedTo('{principal_id}')"},
+        )
+    except AccessError:
+        return None
+    roles: dict[str, str] = {}
+    out = []
+    for a in items:
+        p = a.get("properties") or {}
+        rid = p.get("roleDefinitionId", "")
+        if rid not in roles:
+            try:
+                roles[rid] = (az.get(rid, "2022-04-01").get("properties") or {}).get("roleName", rid.split("/")[-1])
+            except AccessError:
+                roles[rid] = rid.split("/")[-1]
+        scope = p.get("scope", "")
+        out.append(
+            {
+                "role": roles[rid],
+                "scopeType": scope.split("/")[-2] if scope.count("/") > 2 else "subscription",
+                "scopeName": scope.split("/")[-1],
+            }
+        )
+    return out
+
+
 def run(az: ReadOnlyAzure, inst, inventory: dict, config: dict, ai_rows: list[dict] | None = None, usage: dict | None = None) -> dict:
     rules = load_rules()
     rows, f = [], []
@@ -249,10 +305,23 @@ def run(az: ReadOnlyAzure, inst, inventory: dict, config: dict, ai_rows: list[di
             "regionAvailable": tier_available,
             "networkPlan": network_plan(inventory, tier),
             "sizing": sizing(inventory, usage, tier),
+            "identityGrants": identity_grants(az, inst.subscription_id, inventory.get("identityPrincipalId", "")),
+            "advisor": advisor(az, inst.resource_id),
             "features": rows,
         },
         "aiGateway": {"regionAvailable": ai_available, "regions": regions or [], "candidates": fits},
     }
+    for rec in data["v2"]["advisor"] or []:
+        sev = {"High": "medium", "Medium": "low"}.get(rec["impact"], "info")
+        f.append(
+            finding(
+                "ADV-001",
+                inst,
+                f"[{rec['category']}, {rec['impact']} impact] {rec['problem']} {rec['learnUrl']}".strip(),
+                asset=rec["problem"][:60],
+                severity=sev,
+            )
+        )
     if fits:
         if ai_available is False:
             f.append(

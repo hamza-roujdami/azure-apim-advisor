@@ -1,18 +1,21 @@
 # Findings the lab must produce (must) and must not produce (mustNot), per environment.
-# The lab is one classic Premium instance (environment "prod") holding hardened, partial and legacy patterns.
+# The lab is one classic Standard instance (environment "prod") holding hardened, partial and legacy patterns.
+# With a Premium instance and selfHostedGateway=true, also expect RDY-SHGW and RDY-VNET.
 # Run: python lab/check.py out
 prod:
   must:
     # Security
-    [SEC-001, SEC-002, SEC-003, SEC-005, SEC-006, SEC-007, SEC-008, SEC-009, SEC-010, SEC-014, SEC-015, SEC-018,
+    [SEC-001, SEC-002, SEC-003, SEC-005, SEC-006, SEC-007, SEC-008, SEC-009, SEC-010, SEC-014, SEC-015,
     # Reliability and observability
-     REL-002, OBS-003, USE-001,
+     REL-003, OBS-003,
+    # Usage (needs lab/traffic.sh within the usage window)
+     USE-001,
     # AI governance and identity (partial and legacy model APIs, MCP servers)
      AI-001, AI-002, AI-003, AI-004, AI-007, AI-008, AI-010,
     # Consumers
      CON-001, CON-002, CON-003, CON-004,
     # Readiness
-     RDY-SHGW, RDY-CIPHERS, RDY-CACERTS, RDY-VNET, RDY-AIGW-REGION]
+     RDY-CIPHERS, RDY-CACERTS, RDY-AIGW-REGION]
   mustNot: [OBS-001, OBS-002, OBS-004, REL-001, RDY-V2-REGION]
   mustNotOnAsset:
     azure-openai: [AI-001, AI-002, AI-003, AI-004, AI-005, AI-006]

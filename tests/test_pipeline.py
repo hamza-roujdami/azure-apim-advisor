@@ -141,7 +141,9 @@ def test_consumers(out):
     assert by[("Foundry connection", "apim-prod-conn")]["apis"] == ["chat"]
     assert by[("Foundry prompt agent", "support-agent")]["instance"] == "apim-contoso-prod"
     assert "bypass" in by[("Foundry prompt agent", "direct-agent")]["flags"]
+    assert by[("Foundry hosted agent", "orders-hosted")]["apis"] == ["chat"]  # model via a connection reference in an env var
     assert by[("Container App", "orders-bot")]["requests"] == 40
+    assert by[("Container App", "orders-bot")]["apis"] == ["orders"]
     ids = {f["ruleId"] for f in data["findings"]}
     assert {"CON-001", "CON-002", "CON-003", "CON-004", "CON-005", "CON-006"} <= ids
     blob = (out / "_all" / "08-consumers.json").read_text()
@@ -186,3 +188,10 @@ def test_v2_tier_recommendation():
     assert recommend_tier({"sku": "Standard", "vnetType": "Internal"})[0] == "PremiumV2"
     tier, why = recommend_tier({"sku": "Premium", "capacity": 1, "vnetType": "None"})
     assert tier == "PremiumV2" and any("Standard v2 may be enough" in w for w in why)
+
+
+def test_migrate_apim_output_is_scrubbed(tmp_path):
+    f = tmp_path / "inv.json"
+    f.write_text(json.dumps({"shared": {"namedValues": [{"id": "namedValue:k", "secret": False, "value": "plain-credential-value"}]}}))
+    assert cli.scrub_migrate_apim(f) >= 1
+    assert "plain-credential-value" not in f.read_text()

@@ -36,7 +36,7 @@ def create(endpoint: str, name: str, definition: dict, description: str) -> None
     req.add_header("Authorization", f"Bearer {token()}")
     req.add_header("Content-Type", "application/json")
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=240) as r:
             res = json.load(r)
             print(f"{name}: version {res.get('version')}")
     except urllib.error.HTTPError as e:

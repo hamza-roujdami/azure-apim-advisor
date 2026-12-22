@@ -19,7 +19,7 @@ group for the API Management reads; metrics then need `Monitoring Reader` on eac
 
 | Role | Scope | Adds |
 | --- | --- | --- |
-| Reader | Subscription | Defender for APIs, Premium v2 and Azure AI Gateway region availability, and consumer discovery (Foundry connections, Container Apps) |
+| Reader | Subscription | Defender for APIs, v2 and Azure AI Gateway region availability, Azure Advisor, role assignments of the gateway identity, and consumer discovery (Foundry connections, Container Apps) |
 | Foundry User (formerly Azure AI User) | Foundry accounts that host agents | Reads agent definitions to see which agents call the gateway, and which bypass it |
 
 Without them, those checks show `unknown` or appear under *Not checked* on the Consumers sheet; the run continues.
@@ -36,5 +36,5 @@ host name; only variable names are written. Foundry connection credentials are n
 
 ## Status
 
-The lab run used an account with broader rights. A run with Reader-only rights has not been
-validated yet; please report any check that shows `skipped` with a permission error.
+The lab runs used an account with broader rights. A Reader-only run has not been validated yet: check the
+Coverage sheet after the first customer run and adjust the roles if a module shows `skipped` with HTTP 403.

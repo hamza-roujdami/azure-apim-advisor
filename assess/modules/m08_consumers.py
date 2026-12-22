@@ -66,6 +66,14 @@ class Gateways:
             return "", ""
         return inst, match_api(_path(url), (self.configs.get(inst) or {}).get("apis", []))
 
+    def resolve_in(self, text: str) -> tuple[str, str]:
+        """First gateway URL inside free text -> (instance, api id)."""
+        for url in re.findall(r"https?://[^\s,;\"']+", text or ""):
+            inst, api = self.resolve(url)
+            if inst:
+                return inst, api
+        return "", ""
+
     def mentioned(self, text: str) -> str:
         t = (text or "").lower()
         for h, inst in self.by_host.items():
@@ -151,9 +159,15 @@ def _agent_rows(ag: dict, where: str, conns: dict, own_hosts: set[str], gw: Gate
         elif url:
             bypass.append(f"MCP tool {t.get('server_label', '')} at {_host(url)}, not through the gateway")
     for k, v in (d.get("environment_variables") or {}).items():
-        inst = gw.mentioned(str(v))
+        v = str(v)
+        conn = v.split("/", 1)[0] if "/" in v and "://" not in v else ""
+        if conn in conns and conns[conn]["instance"]:
+            c = conns[conn]
+            uses.append((c["instance"], c["api"], f"model via connection {conn} ({c['authType']}) in {k}"))
+            continue
+        inst = gw.mentioned(v)
         if inst:
-            uses.append((inst, "", f"environment variable {k}"))
+            uses.append((inst, gw.resolve_in(v)[1], f"environment variable {k}"))
     rows = []
     for inst in sorted({u[0] for u in uses}):
         mine = [u for u in uses if u[0] == inst]
@@ -200,6 +214,7 @@ def _container_apps(az: ReadOnlyAzure, sub: str, gw: Gateways, notes: list[str])
         for ip in props.get("outboundIpAddresses") or []:
             ip_map[ip] = name
         refs: dict[str, list[str]] = {}
+        app_apis: dict[str, set[str]] = {}
         plain_keys: list[str] = []
         for c in ((props.get("template") or {}).get("containers")) or []:
             for e in c.get("env") or []:
@@ -209,6 +224,10 @@ def _container_apps(az: ReadOnlyAzure, sub: str, gw: Gateways, notes: list[str])
                 inst = gw.mentioned(val)
                 if inst:
                     refs.setdefault(inst, []).append(e.get("name", ""))
+                    for url in re.findall(r"https?://[^\s,;\"']+", val):
+                        i2, api = gw.resolve(url)
+                        if i2 and api:
+                            app_apis.setdefault(i2, set()).add(api)
                 if KEY_NAME.search(e.get("name", "")) and val:
                     plain_keys.append(e.get("name", ""))
         for inst, names in refs.items():
@@ -218,8 +237,10 @@ def _container_apps(az: ReadOnlyAzure, sub: str, gw: Gateways, notes: list[str])
                     "type": "Container App",
                     "location": app["id"].split("/")[4],
                     "instance": inst,
-                    "apis": [],
-                    "auth": "managed identity" if (app.get("identity") or {}).get("type", "None") != "None" else "",
+                    "apis": sorted(app_apis.get(inst, set())),
+                    "auth": "subscription key"
+                    if plain_keys
+                    else ("managed identity" if (app.get("identity") or {}).get("type", "None") != "None" else ""),
                     "via": "environment variable " + ", ".join(names),
                     "evidence": "Container environment references the gateway host (value not stored).",
                     "flags": ["plainKey:" + ",".join(plain_keys)] if plain_keys else [],
@@ -249,9 +270,8 @@ def run(az: ReadOnlyAzure, instances: list, inventories: dict, configs: dict, us
         for r in (u.get("queries") or {}).get("callers", []):
             sid = r.get("ApimSubscriptionId") or ""
             ip = r.get("CallerIpAddress") or ""
-            app = ip_map.get(ip, "")
             sub_name = (subs_meta.get(sid) or {}).get("name", sid)
-            who = app or (f"subscription {sub_name}" if sid else f"unattributed ({ip})")
+            who = f"subscription {sub_name}" if sid else f"unattributed ({ip})"
             traffic.append(
                 {
                     "instance": name,
@@ -262,14 +282,23 @@ def run(az: ReadOnlyAzure, instances: list, inventories: dict, configs: dict, us
                     "requests": r.get("requests", 0),
                     "errors4xx": r.get("r4xx", 0),
                     "lastSeen": r.get("lastSeen", ""),
-                    "attributedTo": "Container App" if app else ("Subscription key" if sid else "Unknown"),
+                    "attributedTo": "Subscription key" if sid else "Unknown",
                 }
             )
     for c in consumers:
         if c["type"] == "Container App":
-            hits = [t for t in traffic if t["instance"] == c["instance"] and t["callerIp"] in c.get("outboundIps", [])]
-            c["apis"] = sorted({t["api"] for t in hits} | set(c["apis"]))
+            keyed = c["auth"] == "subscription key"
+            hits = [
+                t
+                for t in traffic
+                if t["instance"] == c["instance"]
+                and t["callerIp"] in c.get("outboundIps", [])
+                and (not c["apis"] or t["api"] in c["apis"])
+                and bool(t["subscription"]) == keyed
+            ]
             c["requests"] = sum(t["requests"] for t in hits)
+            for t in hits:
+                t["caller"], t["attributedTo"] = c["consumer"], "Container App"
 
     findings = _findings(instances, by_inst, consumers, traffic, configs, usages)
     return {"data": {"consumers": consumers, "traffic": traffic, "notes": notes}, "findings": findings}

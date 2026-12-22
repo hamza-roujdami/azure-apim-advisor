@@ -231,6 +231,17 @@ def consumers() -> dict[str, dict]:
                     },
                 },
                 {"name": "direct-agent", "versions": {"latest": {"definition": {"kind": "prompt", "model": "gpt-4.1-mini"}}}},
+                {
+                    "name": "orders-hosted",
+                    "versions": {
+                        "latest": {
+                            "definition": {
+                                "kind": "hosted",
+                                "environment_variables": {"AZURE_AI_MODEL_DEPLOYMENT_NAME": "apim-prod-conn/gpt-4.1-mini"},
+                            }
+                        }
+                    },
+                },
             ]
         },
         f"/subscriptions/{SUB}/providers/Microsoft.App/containerApps": {
@@ -287,12 +298,12 @@ class FakeAzure:
             return [{"requests": 1000, "p50Ms": 40, "p95Ms": 300, "e4xx": 80, "e5xx": 2, "r429": 50}]
         if "by ApiId, ApimSubscriptionId, CallerIpAddress" in query:
             return [
-                {"ApiId": "orders", "ApimSubscriptionId": "", "CallerIpAddress": "20.1.1.1", "requests": 40, "r4xx": 0},
+                {"ApiId": "orders", "ApimSubscriptionId": "team-a", "CallerIpAddress": "20.1.1.1", "requests": 40, "r4xx": 0},
                 {"ApiId": "chat", "ApimSubscriptionId": "team-a", "CallerIpAddress": "1.2.3.4", "requests": 10, "r4xx": 0},
                 {"ApiId": "orders", "ApimSubscriptionId": "", "CallerIpAddress": "9.9.9.9", "requests": 5, "r4xx": 5},
             ]
         if "| top 500 by requests" in query and "by ApiId" in query:
-            return [{"ApiId": "orders", "requests": 45}, {"ApiId": "chat", "requests": 10}]
+            return [{"ApiId": "orders", "requests": 45, "r429": 15}, {"ApiId": "chat", "requests": 10, "r429": 0}]
         if "by ModelName" in query:
             return [
                 {

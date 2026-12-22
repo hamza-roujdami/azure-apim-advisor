@@ -90,6 +90,8 @@ def run(az: ReadOnlyAzure, inst) -> dict:
         "publicNetworkAccess": p.get("publicNetworkAccess") or "Enabled",
         "privateEndpoints": len(p.get("privateEndpointConnections") or []),
         "identity": (svc.get("identity") or {}).get("type") or "None",
+        "identityPrincipalId": (svc.get("identity") or {}).get("principalId") or "",
+        "userAssignedIdentities": len((svc.get("identity") or {}).get("userAssignedIdentities") or {}),
         "customDomains": len([h for h in hostnames if h["hostName"] and not h["hostName"].endswith(".azure-api.net")]),
         "hostnames": hostnames,
         "gatewayHosts": sorted(

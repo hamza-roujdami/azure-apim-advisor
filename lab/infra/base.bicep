@@ -1,5 +1,5 @@
 // Lab base: shared services, a Foundry account with a project and models, a VNet,
-// one classic API Management Premium instance (external VNet) that carries every scenario,
+// one classic API Management Standard instance that carries every scenario,
 // and a Container Apps environment for self-hosted agents.
 // LAB ONLY. This writes to the lab subscription. The assessment tool itself never writes.
 
@@ -20,9 +20,10 @@ param caCertificateBase64 string = ''
 param fakeSecretValue string = newGuid()
 
 var suffix = substring(uniqueString(resourceGroup().id), 0, 5)
-// One classic Premium instance. Legacy TLS is on deliberately (a hardening finding and a v2 workaround).
+// One classic Standard instance (fast to provision). Legacy TLS is on deliberately (a hardening finding and a v2 workaround).
+// Classic Standard has no VNet injection; set sku 'Premium' and vnet true to test VNet scenarios (60-90 min to provision).
 var envs = [
-  { name: 'prod', sku: 'Premium', legacyTls: true, vnet: true }
+  { name: 'prod', sku: 'Standard', legacyTls: true, vnet: false }
 ]
 
 resource law 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
@@ -128,7 +129,7 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = {
 
 // ---------- API Management (classic tiers) ----------
 resource apim 'Microsoft.ApiManagement/service@2024-05-01' = [for e in envs: {
-  name: 'apim-${prefix}-${e.name}-${suffix}'
+  name: 'apim-${prefix}-${toLower(e.sku)}-${suffix}'
   location: location
   sku: { name: e.sku, capacity: 1 }
   identity: { type: 'SystemAssigned' }

@@ -15,6 +15,7 @@ from assess import __version__
 from assess.azure import AccessError, ReadOnlyAzure
 from assess.config import load_config
 from assess.modules import m01_inventory, m02_config, m03_ai_policy, m04_drift, m05_usage, m06_security, m07_readiness, m08_consumers
+from assess.redact import redact_xml
 from assess.rules import load_rules
 
 MODULES = ["01", "02", "03", "04", "05", "06", "07", "08"]
@@ -178,7 +179,33 @@ def migrate_apim(tool_dir: str, inst, d: Path):
         "--quiet",
     ]
     res = subprocess.run(cmd, env={**os.environ, "PYTHONPATH": tool_dir}, capture_output=True, text=True)
+    if target.exists():
+        scrub_migrate_apim(target)
     log(f"  {'✓' if res.returncode == 0 else '-'} migrate-apim collect: {'ok' if res.returncode == 0 else res.stderr.strip()[:200]}")
+
+
+def scrub_migrate_apim(path: Path) -> int:
+    """migrate-apim keeps non-secret named-value values verbatim. A plain named value can still hold a
+    credential, so drop every named-value value and redact literal keys before the file is kept."""
+    data = json.loads(path.read_text())
+    count = 0
+
+    def walk(node):
+        nonlocal count
+        if isinstance(node, dict):
+            if str(node.get("id", "")).startswith("namedValue:") and node.get("value") is not None:
+                node["value"] = "<redacted>"
+                count += 1
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(data)
+    text, n = redact_xml(json.dumps(data, indent=2))
+    path.write_text(text)
+    return count + n
 
 
 def cmd_report(args) -> int:

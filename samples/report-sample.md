@@ -2,7 +2,7 @@
 
 > Community accelerator, not an official Microsoft tool. Validate findings against Microsoft Learn.
 
-Run: 2026-12-21T20:50:42Z · Instances: 2 · Findings: 61
+Run: 2026-12-22T06:24:30Z · Instances: 2 · Findings: 61
 
 Full detail is in **apim-assessment.xlsx**.
 
@@ -45,4 +45,5 @@ Full detail is in **apim-assessment.xlsx**.
 - **apim-prod-conn** (Foundry connection) -> apim-contoso-prod: ApiManagement connection
 - **support-agent** (Foundry prompt agent) -> apim-contoso-prod: model via connection apim-prod-conn (ApiKey); MCP tool orders
 - **direct-agent** (Foundry prompt agent) -> bypasses the gateway: model 'gpt-4.1-mini' called directly from the project, not through the gateway
+- **orders-hosted** (Foundry hosted agent) -> apim-contoso-prod: model via connection apim-prod-conn (ApiKey) in AZURE_AI_MODEL_DEPLOYMENT_NAME
 - **orders-bot** (Container App) -> apim-contoso-prod: environment variable APIM_URL

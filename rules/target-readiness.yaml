@@ -146,3 +146,12 @@
   verdictIfUsed: ok
   recommendation: Assess these AI workloads with Microsoft's migrate-apim tool (Azure AI Gateway plugin) for a detailed move plan.
   learnUrl: https://github.com/Azure/aigateway
+
+- id: ADV-001
+  area: Reliability
+  feature: Azure Advisor
+  title: Azure Advisor recommendation
+  severity: low
+  verdictIfUsed: ok
+  recommendation: Review the Azure Advisor recommendation (the evidence links to its guidance). API Management breaking changes and retirements are announced here first.
+  learnUrl: https://learn.microsoft.com/azure/api-management/breaking-changes/overview
