@@ -38,5 +38,9 @@ host name; only variable names are written. Foundry connection credentials are n
 
 ## Status
 
-The lab runs used an account with broader rights. A Reader-only run has not been validated yet: check the
-Coverage sheet after the first customer run and adjust the roles if a module shows `skipped` with HTTP 403.
+Validated on 29 December 2026 with an identity that had only **Reader** on the subscription and **Log Analytics Reader**
+on the workspace: every module ran and gave the same findings as an owner account, except agent details. Adding
+**Foundry User** on the Foundry account closed that gap. Azure refused a write and a key read with this identity.
+
+Not validated: Reader on the resource groups only (the *Minimum* table without subscription access). Expect fewer
+consumer and backend names, and check the Coverage sheet.

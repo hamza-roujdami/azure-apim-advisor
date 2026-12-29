@@ -140,18 +140,25 @@ Rules live in `rules/*.yaml`, each with its Microsoft Learn source.
 
 ## How it was tested
 
-| What | Tested on |
+On 29 December 2026, against three live **classic** instances in our lab: Dev (Developer), UAT (Basic) and Prod (Standard).
+
+| What | Result |
 | --- | --- |
-| Modules 01 to 08, workbook and findings | A live **classic Standard** instance in our lab on 22 December 2026: 36 rules triggered, all expected |
-| End to end sheet, backends (module 09), matching callers by IP, hiding secrets inside URLs | **Fictional data only.** Not yet run on a live instance |
-| Several instances (Dev, UAT, Prod) in one run, and Premium | Fictional data. Not part of that live run |
-| An account with only the Reader roles | Not yet. Check the Coverage sheet after your first run |
+| Full run on the three instances | All expected findings, in about 4 minutes |
+| End to end view | Callers and backends compared with the raw gateway logs |
+| **Reader roles only**, on a clean Linux machine with a fresh clone | Same results. Agent details also need the Foundry User role |
+| Secrets | 72 real lab keys and 4 planted secrets: none found in the output |
 
-The live instance had these patterns side by side:
+What the lab contained:
 
-- **Consumers:** Foundry prompt and hosted agents, two agents on Container Apps, managed identity and subscription keys.
-- **Backends:** Foundry models, a fictional third-party model, REST APIs, and MCP servers (one built from a REST API, one external).
+- **Consumers:** Foundry prompt agents, Container Apps with managed identity or a key, an App Service, a VM with its own
+  public IP, a VM behind a NAT gateway, and an agent that bypasses the gateway.
+- **Backends:** Foundry models, an App Service, a Container App, a third-party model and REST hosts that don't answer, and MCP
+  servers (built from REST APIs, and external).
 - **Setup:** well-protected, partly protected and unprotected APIs, with weak settings added on purpose.
+
+**Not tested live:** Premium (multi-region, VNet), AKS, Application Gateway, Functions, private endpoints, and large
+instances with hundreds of APIs. Foundry hosted agents were tested on 22 December, not in this run.
 
 You can deploy the same lab in your own subscription: see [`lab/`](lab/README.md). It creates Azure resources and costs money.
 
@@ -161,9 +168,10 @@ You can deploy the same lab in your own subscription: see [`lab/`](lab/README.md
 - [x] v2 upgrade sheet (right v2 tier per instance) and Azure AI Gateway sheet
 - [x] Lab with Foundry agents and self-hosted agents; acceptance check
 - [x] End-to-end view: consumers, APIs and backends (REST, MCP tools, models), with blind spots
-- [ ] Run the end-to-end view against a live instance
+- [x] End-to-end view tested on three live classic instances
 - [ ] AI design review: a prioritized plan from the assessment, with evidence and Learn links
-- [ ] Validate a Reader-only run and document the exact minimum roles
+- [x] Reader-only run validated
+- [ ] Live test on Premium, AKS and Application Gateway
 - [ ] A2A agent APIs and unified model APIs in the lab
 - [ ] Re-run tracking: carry owner and status forward between runs
 - [ ] Cost comparison per target from public Azure retail prices
