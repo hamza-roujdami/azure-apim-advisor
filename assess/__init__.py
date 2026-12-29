@@ -1,3 +1,3 @@
 """azure-apim-advisor: read-only assessment of Azure API Management classic instances."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

@@ -53,6 +53,20 @@ def build(model: dict) -> str:
         lines += ["", "## Consumers", ""]
         lines += [f"- **{c['consumer']}** ({c['type']}) -> {c['instance'] or 'bypasses the gateway'}: {c['via']}" for c in cons]
 
+    if model["visibility"]:
+        lines += [
+            "",
+            "## End to end",
+            "",
+            "| Instance | APIs | With a caller | With a backend | Named app | Key only | Unknown |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for v in model["visibility"]:
+            shares = [f"{v[k]}%" if v[k] is not None else "no logs" for k in ("appPercent", "keyPercent", "unknownPercent")]
+            lines.append(f"| {v['instance']} | {v['apis']} | {v['apisWithCaller']} | {v['apisWithBackend']} | " + " | ".join(shares) + " |")
+        lines += ["", "What this run could not see:", ""]
+        lines += [f"- {where}: {gap} {todo}" for where, gap, todo in model["blindSpots"]]
+
     skipped = [(i["name"], k, m.get("reason", "")) for i in insts for k, m in i["modules"].items() if m.get("status") != "ok"]
     if skipped:
         lines += ["", "## Not checked", ""]

@@ -26,6 +26,13 @@ _CRED_QUERY = re.compile(
     re.IGNORECASE,
 )
 
+# https://host/path?code=literal and https://user:literal@host
+_URL_QUERY = re.compile(
+    r"((?:[?&]|&amp;)(?:code|sig|key|api-key|apikey|api_key|subscription-key|token|access_token|password|secret|client_secret)=)([^&\"'<>\s]+)",
+    re.IGNORECASE,
+)
+_URL_USER = re.compile(r"(://[^/\s:@\"'<>]+:)([^/\s@\"'<>]+)(?=@)")
+
 CRED_NAMES = {"api-key", "x-api-key", "authorization", "ocp-apim-subscription-key", "key", "code", "token", "subscription-key"}
 
 
@@ -42,6 +49,20 @@ def looks_like_secret(value: str | None) -> bool:
     if v.lower().startswith("bearer "):
         v = v[7:]
     return any(p.search(v) for p in _KEY_SHAPES)
+
+
+def redact_url(text: str) -> tuple[str, int]:
+    """Redact credentials inside URLs. Placeholders such as {{name}}, {param} and <redacted> are kept."""
+    count = 0
+
+    def _sub(m: re.Match) -> str:
+        nonlocal count
+        if m.group(2).startswith(("{", "@")):
+            return m.group(0)
+        count += 1
+        return f"{m.group(1)}<redacted>"
+
+    return _URL_USER.sub(_sub, _URL_QUERY.sub(_sub, text or "")), count
 
 
 def redact_xml(xml: str) -> tuple[str, int]:
@@ -66,7 +87,8 @@ def redact_xml(xml: str) -> tuple[str, int]:
 
     for p in _KEY_SHAPES[:3]:
         xml = p.sub(_shape, xml)
-    return xml, count
+    xml, in_urls = redact_url(xml)
+    return xml, count + in_urls
 
 
 def summarize_credentials(creds: dict | None) -> dict:

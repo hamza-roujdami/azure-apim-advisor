@@ -32,12 +32,13 @@ A run takes 2 to 5 minutes per instance. Everything it does is a read: ARM GET, 
 
 1. **Coverage** first: anything `skipped` is unknown, not fine. Fix roles and re-run if needed.
 2. **Summary**: scores, high findings, quick wins.
-3. **Consumers, APIs, Backends, Policies**: confirm with the team that the inventory is right. Unknown callers
+3. **End to end**: who calls each API and what is behind it. Go through the blind spots with the team first.
+4. **Consumers, APIs, Backends, Policies**: confirm with the team that the inventory is right. Unknown callers
    need a name.
-4. **Findings**: agree owners and status in the sheet; it becomes their backlog.
-5. **v2 upgrade**: the recommended v2 tier and why, what blocks or needs a workaround, the step-by-step approach.
-6. **Azure AI Gateway**: only if they run AI workloads.
-7. **Context**: fill in the questions together; answers can change the target.
+5. **Findings**: agree owners and status in the sheet; it becomes their backlog.
+6. **v2 upgrade**: the recommended v2 tier and why, what blocks or needs a workaround, the step-by-step approach.
+7. **Azure AI Gateway**: only if they run AI workloads.
+8. **Context**: fill in the questions together; answers can change the target.
 
 ## Options
 
@@ -46,7 +47,7 @@ A run takes 2 to 5 minutes per instance. Everything it does is a read: ARM GET, 
 | Only some modules | `python -m assess run --modules 01,02,03,06,07` |
 | Rebuild the workbook without calling Azure | `python -m assess report --out out` |
 | Add Microsoft's AI view (`migrate-apim collect`, read-only) | `python -m assess run --migrate-apim <path-to>/tools/migrate-apim` |
-| Extra subscriptions where agents and apps live | `consumerSubscriptions:` in `instances.yaml` |
+| Extra subscriptions where agents, apps and backends live | `consumerSubscriptions:` in `instances.yaml` |
 | Model providers the tool cannot name (private IPs, custom hosts) | `modelProviderHosts:` in `instances.yaml` |
 | PowerShell | `pwsh ./Invoke-Assessment.ps1` |
 

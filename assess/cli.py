@@ -14,11 +14,22 @@ from pathlib import Path
 from assess import __version__
 from assess.azure import AccessError, ReadOnlyAzure
 from assess.config import load_config
-from assess.modules import m01_inventory, m02_config, m03_ai_policy, m04_drift, m05_usage, m06_security, m07_readiness, m08_consumers
+from assess.estate import Estate
+from assess.modules import (
+    m01_inventory,
+    m02_config,
+    m03_ai_policy,
+    m04_drift,
+    m05_usage,
+    m06_security,
+    m07_readiness,
+    m08_consumers,
+    m09_backends,
+)
 from assess.redact import redact_xml
 from assess.rules import load_rules
 
-MODULES = ["01", "02", "03", "04", "05", "06", "07", "08"]
+MODULES = ["01", "02", "03", "04", "05", "06", "07", "08", "09"]
 
 
 def log(msg: str):
@@ -141,18 +152,27 @@ def cmd_run(args) -> int:
             }
         write(out / "_all" / "04-drift.json", drift)
 
-    if "08" in wanted:
-        if inventories:
-            az = ReadOnlyAzure(cfg.instances[0].subscription_id)
-            cons = run_module(
-                "08-consumers",
-                None,
-                lambda: m08_consumers.run(az, cfg.instances, inventories, configs, usages, cfg.extra.get("consumerSubscriptions")),
-            )
-            run["apiCalls"] += az.calls
-        else:
-            cons = {"module": "08-consumers", "status": "skipped", "reason": "needs 01-inventory", "data": {}, "findings": []}
-        write(out / "_all" / "08-consumers.json", cons)
+    if wanted & {"08", "09"}:
+        extra = cfg.extra.get("consumerSubscriptions") or []
+        az = ReadOnlyAzure(cfg.instances[0].subscription_id)
+        estate = Estate()
+        try:
+            if inventories:
+                estate = Estate.collect(az, {i.subscription_id for i in cfg.instances} | set(extra))
+        except Exception as e:  # fail soft: names are missing, the rest still works
+            estate.notes.append(f"Azure resources around the gateway could not be listed ({type(e).__name__})")
+        steps = {
+            "08-consumers": lambda: m08_consumers.run(az, cfg.instances, inventories, configs, usages, estate, extra),
+            "09-backends": lambda: m09_backends.run(
+                cfg.instances, inventories, configs, usages, estate, cfg.extra.get("modelProviderHosts")
+            ),
+        }
+        for name, step in steps.items():
+            if name[:2] not in wanted:
+                continue
+            res = run_module(name, None, step if inventories else _needs_base(False, step))
+            write(out / "_all" / f"{name}.json", res)
+        run["apiCalls"] += az.calls
 
     run["finishedAt"] = now()
     write(out / "run.json", run)

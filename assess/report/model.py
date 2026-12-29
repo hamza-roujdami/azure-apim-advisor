@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from assess.modules.m05_usage import MAX_ROWS
 from assess.rules import SEVERITY_ORDER
 
 AI_FAMILIES = {"proxiedModelApi", "unifiedModelApi", "mcp", "a2a"}
@@ -67,16 +68,20 @@ def load(out_dir: str | Path) -> dict:
         instances.append({**inst, "modules": mods})
     drift = _load(out / "_all" / "04-drift.json")
     consumers = _load(out / "_all" / "08-consumers.json")
+    backends = _load(out / "_all" / "09-backends.json")
 
     findings = [x for i in instances for m in i["modules"].values() for x in m.get("findings", [])]
-    for glob in (drift, consumers):
+    for glob in (drift, consumers, backends):
         if glob:
             findings += glob.get("findings", [])
     findings.sort(key=lambda x: (SEVERITY_ORDER.get(x["severity"], 9), x["instance"], x["ruleId"], x["asset"]))
 
-    model = {"run": run, "instances": instances, "drift": drift, "consumers": consumers, "findings": findings}
+    model = {"run": run, "instances": instances, "drift": drift, "consumers": consumers, "backends": backends, "findings": findings}
     model["scores"] = {i["name"]: scores([f for f in findings if f["instance"] == i["name"]]) for i in instances}
     model["apis"] = api_rows(instances, findings, out, (consumers or {}).get("data") or {})
+    model["flow"] = flow_rows(model)
+    model["visibility"] = visibility_rows(model)
+    model["blindSpots"] = blind_spots(model)
     return model
 
 
@@ -100,6 +105,235 @@ def scores(findings: list[dict]) -> dict:
         result[pillar] = max(0, round(100 - penalty))
     result["Overall"] = round(sum(result[p] for p in PILLARS) / len(PILLARS))
     return result
+
+
+def _global(model: dict, key: str) -> dict:
+    return (model.get(key) or {}).get("data") or {}
+
+
+def flow_rows(model: dict) -> list[dict]:
+    """End to end: one row per consumer and API, with the backends behind that API."""
+    cons, all_backends = _global(model, "consumers"), _global(model, "backends").get("backends", [])
+    logged = {i["name"] for i in model["instances"] if "callers" in (mod(i, "05-usage").get("queries") or {})}
+    rows = []
+    for a in model["apis"]:
+        key = (a["instance"], a["api"])
+        mine = [b for b in all_backends if (b["instance"], b["api"]) == key and b["role"] == "Backend"]
+        # An MCP server built from a REST API ends at the backend of that REST API.
+        sources = {b["target"] for b in mine if b["source"] == "MCP tools from a REST API"}
+        ends = [b for b in mine if b["source"] != "MCP tools from a REST API"] + [
+            {**b, "through": b["api"]}
+            for b in all_backends
+            if b["instance"] == a["instance"] and b["api"] in sources and b["role"] == "Backend"
+        ]
+        end = {
+            "instance": a["instance"],
+            "environment": a["environment"],
+            "api": a["api"],
+            "familyLabel": a["familyLabel"],
+            "backend": [(b["host"] or b["target"] or b["note"]) + (f" (through {b['through']})" if b.get("through") else "") for b in ends],
+            "backendKind": list(dict.fromkeys(b["kind"] for b in ends)),
+            "azureResource": list(dict.fromkeys(b["azureResource"] for b in ends if b["azureResource"])),
+            "uses": list(dict.fromkeys(x for b in mine for x in [*b["tools"], *(b["modelsUsed"] or b["modelsAvailable"] or [])])),
+        }
+        callers: dict[str, dict] = {}
+        for t in cons.get("traffic", []):
+            if (t["instance"], t["api"]) != key:
+                continue
+            c = callers.setdefault(
+                t["caller"],
+                {"identifiedBy": t["attributedTo"], "network": [], "requests": 0, "errors4xx": 0, "lastSeen": "", "status": "calls seen"},
+            )
+            c["requests"] += t["requests"]
+            c["errors4xx"] += t["errors4xx"]
+            c["lastSeen"] = max(c["lastSeen"], t["lastSeen"] or "")
+            if t.get("network") and t["network"] not in c["network"]:
+                c["network"].append(t["network"])
+        configured = [c for c in cons.get("consumers", []) if c["instance"] == a["instance"] and a["api"] in c["apis"]]
+        named = [c for c in configured if c["type"] != "Foundry connection"]
+        for c in named or configured:
+            if c["consumer"] in callers or c.get("via") == "client IP in gateway logs":
+                continue
+            status = "set up to call; calls not matched to it" if a["instance"] in logged else "set up to call; no logs to confirm"
+            callers[c["consumer"]] = {"identifiedBy": c["type"], "network": [], "status": status}
+        if not callers:
+            status = "no calls seen" if a["instance"] in logged else "unknown: no gateway logs"
+            callers["(none found)"] = {"identifiedBy": "", "network": [], "status": status}
+        for name, c in sorted(callers.items(), key=lambda x: -(x[1].get("requests") or 0)):
+            rows.append({"consumer": name, **c, **end})
+    for c in cons.get("consumers", []):
+        if "bypass" in c["flags"]:
+            rows.append(
+                {
+                    "instance": "(none)",
+                    "environment": "",
+                    "consumer": c["consumer"],
+                    "identifiedBy": c["type"],
+                    "network": [],
+                    "api": "",
+                    "familyLabel": "",
+                    "backend": [c["via"]],
+                    "backendKind": [],
+                    "azureResource": [],
+                    "uses": [],
+                    "status": "bypasses the gateway",
+                }
+            )
+    return rows
+
+
+def visibility_rows(model: dict) -> list[dict]:
+    """How complete the end-to-end view is, per instance."""
+    traffic = _global(model, "consumers").get("traffic", [])
+    backends = _global(model, "backends").get("backends", [])
+    rows = []
+    for i in model["instances"]:
+        name = i["name"]
+        apis = [a for a in model["apis"] if a["instance"] == name]
+        with_caller = {r["api"] for r in model["flow"] if r["instance"] == name and r["consumer"] != "(none found)"}
+        with_backend = {b["api"] for b in backends if b["instance"] == name and b["role"] == "Backend" and (b["host"] or b["target"])}
+        calls = [t for t in traffic if t["instance"] == name]
+        total = sum(t["requests"] for t in calls)
+
+        def share(test, calls=calls, total=total):
+            return round(100 * sum(t["requests"] for t in calls if test(t)) / total) if total else None
+
+        rows.append(
+            {
+                "instance": name,
+                "apis": len(apis),
+                "apisWithCaller": len(with_caller),
+                "apisWithBackend": len(with_backend),
+                "windowDays": mod(i, "05-usage").get("windowDays"),
+                "calls": total if calls else None,
+                "appPercent": share(lambda t: t["attributedTo"] not in ("Unknown", "Subscription key")),
+                "keyPercent": share(lambda t: t["attributedTo"] == "Subscription key"),
+                "unknownPercent": share(lambda t: t["attributedTo"] == "Unknown"),
+            }
+        )
+    return rows
+
+
+def blind_spots(model: dict) -> list[tuple[str, str, str]]:
+    """What this run could not see, and how to close each gap: (instance, gap, what to do)."""
+    traffic = _global(model, "consumers").get("traffic", [])
+    backends = _global(model, "backends").get("backends", [])
+    out = []
+    for i in model["instances"]:
+        name = i["name"]
+        queries = mod(i, "05-usage").get("queries") or {}
+        cfg = mod(i, "02-config-export")
+        if "callers" not in queries:
+            out.append(
+                (
+                    name,
+                    "No gateway logs, so real callers and backend traffic are unknown.",
+                    "Send GatewayLogs to Log Analytics in resource-specific tables, wait for normal traffic, then run again.",
+                )
+            )
+        elif len(queries["callers"]) >= MAX_ROWS:
+            out.append(
+                (
+                    name,
+                    f"More than {MAX_ROWS} caller combinations: only the busiest are listed.",
+                    "Shorten usageWindowDays, or review the rest in Log Analytics.",
+                )
+            )
+        calls = [t for t in traffic if t["instance"] == name]
+        unknown = [t for t in calls if t["attributedTo"] == "Unknown"]
+        if unknown:
+            apis = sorted({t["api"] for t in unknown})
+            out.append(
+                (
+                    name,
+                    f"{sum(t['requests'] for t in unknown)} calls have no known caller, on: {_some(apis)}.",
+                    "Ask the API owners who calls these, then require a subscription key or a Microsoft Entra token.",
+                )
+            )
+        by_key = sorted({t["subscription"] for t in calls if t["attributedTo"] == "Subscription key"})
+        if by_key:
+            out.append(
+                (
+                    name,
+                    f"{len(by_key)} subscription key(s) name a key, not an app: {_some(by_key)}.",
+                    "Ask the owner of each key which apps use it. One key can be shared by several apps.",
+                )
+            )
+        hops = sorted({t["network"] for t in calls if t.get("viaHop")})
+        if hops:
+            out.append(
+                (
+                    name,
+                    f"Calls arrive through {_some(hops)}, which hides the original client IP.",
+                    "Check the access logs of that resource for the original callers.",
+                )
+            )
+        if cfg.get("workspaces"):
+            out.append(
+                (
+                    name,
+                    f"APIs inside {len(cfg['workspaces'])} API Management workspace(s) are not read.",
+                    "Review these with the workspace owners.",
+                )
+            )
+        if cfg.get("selfHostedGateways"):
+            out.append(
+                (
+                    name,
+                    f"{len(cfg['selfHostedGateways'])} self-hosted gateway(s): their calls may be missing from the cloud logs.",
+                    "Check that these gateways send logs to the same workspace.",
+                )
+            )
+        mine = [b for b in backends if b["instance"] == name and b["role"] == "Backend"]
+        no_host = sorted({b["api"] for b in mine if not b["host"] and b["source"] != "MCP tools from a REST API"})
+        if no_host:
+            out.append(
+                (
+                    name,
+                    f"Backend address not known for: {_some(no_host)}.",
+                    "A policy sets it or answers the call itself. Ask the API owner.",
+                )
+            )
+        no_tools = sorted({b["api"] for b in mine if b["family"] == "mcp" and not b["tools"]})
+        if no_tools:
+            out.append(
+                (
+                    name,
+                    f"Tool names not known for MCP server(s): {_some(no_tools)}.",
+                    "API Management does not hold the tools of an external MCP server. Ask its owner, or list the tools with an MCP client.",
+                )
+            )
+        outside = sorted(
+            {
+                b["host"]
+                for b in mine
+                if b["host"] and b["kind"] in ("Custom or external host", "Internal host", "Private IP") and not b["azureResource"]
+            }
+        )
+        if outside:
+            out.append(
+                (
+                    name,
+                    f"Owner not known for backend(s): {_some(outside)}.",
+                    "Ask who runs them. If they are in another Azure subscription, add it to consumerSubscriptions and run again.",
+                )
+            )
+    if (model.get("backends") or {}).get("status") != "ok":
+        out.append(("(all)", "Backends were not collected in this run.", "Run again with all modules."))
+    notes = dict.fromkeys(_global(model, "consumers").get("notes", []) + _global(model, "backends").get("notes", []))
+    out += [("(all)", n, "Grant the role listed in docs/access.md, then run again.") for n in notes]
+    out.append(
+        (
+            "(all)",
+            "Apps on App Service, Functions, VMs and AKS are matched by IP address only, because their settings are not read.",
+            "Confirm every match marked likely with the app owner.",
+        )
+    )
+    return out
+
+
+def _some(items: list[str], limit: int = 8) -> str:
+    return ", ".join(items[:limit]) + (f" and {len(items) - limit} more" if len(items) > limit else "")
 
 
 def migrate_apim_view(out_dir: Path, instance: str) -> dict[str, str]:

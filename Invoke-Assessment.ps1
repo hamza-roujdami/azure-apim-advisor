@@ -5,7 +5,7 @@
 .DESCRIPTION
   Runs every module for every instance in config/instances.yaml and writes
   out/apim-assessment.xlsx, out/report.md and out/findings.json.
-  Nothing is written to Azure and no secret value is read.
+  Nothing is written to Azure. Secret values it recognises are never written to the output.
 .EXAMPLE
   ./Invoke-Assessment.ps1
 .EXAMPLE

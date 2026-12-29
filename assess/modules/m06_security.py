@@ -24,8 +24,14 @@ def run(inst, inventory: dict, config: dict) -> dict:
         literal = [n for kind in ("header", "query") for n, v in (b["credentials"].get(kind) or {}).items() if v.get("literal")]
         if literal:
             f.append(finding("SEC-004", inst, "Literal credential in backend " + ", ".join(literal) + ".", b["name"]))
+        if b.get("urlCredential"):
+            f.append(finding("SEC-004", inst, "Literal credential in the backend URL (value not kept).", b["name"]))
         if b.get("tlsValidation") is False:
             f.append(finding("SEC-017", inst, "Backend does not validate the TLS certificate chain.", b["name"]))
+
+    for a in config["apis"]:
+        if a.get("serviceUrlCredential"):
+            f.append(finding("SEC-004", inst, "Literal credential in the API service URL (value not kept).", a["id"]))
 
     for s in config["subscriptions"]:
         if s["builtIn"]:

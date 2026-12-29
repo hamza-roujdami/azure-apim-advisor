@@ -40,6 +40,9 @@ Read `out/run.json` and the **Coverage** sheet (or each `out/<instance>/*.json` 
 The deliverable is `out/apim-assessment.xlsx`. Summarise it in three parts, using `out/findings.json` and
 `out/report.md` as sources:
 
+Start with the **End to end** sheet: who calls each API, what is behind it, and the blind spots. Say which matches
+are *likely* rather than confirmed.
+
 1. **Assess and harden**: scores per instance, high findings, quick wins, consumers that bypass the gateway or use keys.
 2. **v2 upgrade**: recommended v2 tier per instance and why, readiness, blockers and workarounds, network plan, waves per API, consumers to repoint.
 3. **Azure AI Gateway**: only if AI workloads exist; region availability, AI consumers, AI backends, fit per workload.

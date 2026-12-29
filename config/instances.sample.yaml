@@ -20,6 +20,6 @@ usageWindowDays: 30
 # modelProviderHosts:
 #   "10.20.30.40": "Partner LLM (private endpoint)"
 
-# Optional: extra subscriptions to scan for consumers (Foundry projects, Container Apps).
+# Optional: extra subscriptions to scan for consumers and backends.
 # consumerSubscriptions:
 #   - 00000000-0000-0000-0000-000000000000

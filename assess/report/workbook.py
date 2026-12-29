@@ -13,6 +13,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 from assess import policy as pol
 from assess.modules.m02_config import provider_for
+from assess.modules.m09_backends import entity_auth
 from assess.report.model import CONTEXT_QUESTIONS, FAMILY_LABEL, PILLARS, SCORING_NOTE, mod
 
 NAVY = "1F3864"
@@ -172,6 +173,7 @@ def build(model: dict, path: str):
                 len(mine),
                 sum(a["family"] != "rest" for a in mine),
                 len({c["consumer"] for c in cons.get("consumers", []) if c["instance"] == i["name"]}),
+                (rdy.get("v2") or {}).get("target", ""),
                 (rdy.get("v2") or {}).get("verdict", "unknown"),
                 _yn((rdy.get("aiGateway") or {}).get("regionAvailable")),
             ]
@@ -205,6 +207,7 @@ def build(model: dict, path: str):
     )
     ws.cell(row=nxt, column=1, value="How to read this workbook").font = Font(bold=True, color=NAVY)
     guide = [
+        "Start with End to end: who calls each API, what is behind it, and what this run could not see.",
         "Part 1, assess and harden (sheets Instances to Coverage): inventory, consumers, APIs, backends, AI governance, security, drift, usage, and the Findings backlog.",
         "Part 2, v2 upgrade: the right v2 tier per instance, classic (v1) vs v2 for your setup, the migration approach, and a plan per API and consumer.",
         "Part 3, Azure AI Gateway: your AI consumers and AI backends, and how they would fit the new managed AI gateway.",
@@ -225,6 +228,8 @@ def build(model: dict, path: str):
         chart.height, chart.width = 7, 16
         ws.add_chart(chart, f"A{chart_row}")
     W(ws, [30, 13, 12, 10, 10, 12, 11, 13, 12, 7, 8, 6, 6, 8, 10, 14, 14])
+
+    _end_to_end_sheet(wb, model)
 
     # 2. Instances
     ws = wb.create_sheet("Instances")
@@ -302,12 +307,23 @@ def build(model: dict, path: str):
     # 3. Consumers
     ws = wb.create_sheet("Consumers")
     ws["A1"] = (
-        "Who calls the gateway: discovered from Foundry, Container Apps and gateway logs. Unmatched callers need a name from your team."
+        "Who calls the gateway: discovered from Foundry, Container Apps, gateway logs and the Azure resource behind each client IP. Unmatched callers need a name from your team."
     )
     ws["A1"].font = Font(italic=True)
     r = table(
         ws,
-        ["Consumer", "Type", "Where", "Gateway instance", "APIs used", "Auth to gateway", "How it connects", "Requests", "Evidence"],
+        [
+            "Consumer",
+            "Type",
+            "Where",
+            "Gateway instance",
+            "APIs used",
+            "Auth to gateway",
+            "How it connects",
+            "Requests",
+            "Confidence",
+            "Evidence",
+        ],
         [
             [
                 c["consumer"],
@@ -318,6 +334,7 @@ def build(model: dict, path: str):
                 c["auth"],
                 c["via"],
                 c.get("requests"),
+                c.get("confidence", "confirmed"),
                 c["evidence"],
             ]
             for c in cons.get("consumers", [])
@@ -327,7 +344,7 @@ def build(model: dict, path: str):
     )
     r = table(
         ws,
-        ["Instance", "API", "Caller", "Subscription", "Client IP", "Requests", "4xx", "Last seen", "Attributed to"],
+        ["Instance", "API", "Caller", "Subscription", "Client IP", "Requests", "4xx", "Last seen", "Attributed to", "Behind the IP"],
         [
             [
                 t["instance"],
@@ -339,6 +356,7 @@ def build(model: dict, path: str):
                 t["errors4xx"],
                 t["lastSeen"],
                 t["attributedTo"],
+                t.get("network", ""),
             ]
             for t in cons.get("traffic", [])
         ],
@@ -347,7 +365,7 @@ def build(model: dict, path: str):
     )
     if cons.get("notes"):
         table(ws, ["Not checked"], [[n] for n in cons["notes"]], start_row=r)
-    W(ws, [30, 20, 34, 30, 24, 18, 40, 10, 50])
+    W(ws, [30, 20, 34, 30, 24, 18, 40, 20, 24, 50])
 
     # 4. APIs
     ws = wb.create_sheet("APIs")
@@ -401,6 +419,59 @@ def build(model: dict, path: str):
 
     # 5. Backends
     ws = wb.create_sheet("Backends")
+    ws["A1"] = "What is behind each API: from the configuration, the policies and the gateway logs. Host names only, never full URLs."
+    ws["A1"].font = Font(italic=True)
+    backs = (model.get("backends") or {}).get("data") or {}
+    r = table(
+        ws,
+        [
+            "Instance",
+            "API",
+            "Workload type",
+            "Role",
+            "Host",
+            "Kind",
+            "Azure resource",
+            "Found in",
+            "Backend object or API",
+            "Sign-in to backend",
+            "Models used (logs)",
+            "Models available",
+            "MCP tools",
+            "Requests",
+            "5xx",
+            "429",
+            "p95 ms",
+            "Last seen",
+            "Note",
+        ],
+        [
+            [
+                b["instance"],
+                b["api"],
+                FAMILY_LABEL.get(b["family"], b["family"]),
+                b["role"],
+                b["host"],
+                b["kind"],
+                b["azureResource"],
+                b["source"],
+                b["target"],
+                b["auth"],
+                b["modelsUsed"],
+                b["modelsAvailable"],
+                b["tools"],
+                b["requests"],
+                b.get("errors5xx"),
+                b.get("r429"),
+                b.get("p95Ms"),
+                b.get("lastSeen"),
+                b["note"],
+            ]
+            for b in backs.get("backends", [])
+        ],
+        start_row=3,
+        title="Backends per API",
+    )
     rows = []
     for i in insts:
         cfg = mod(i, "02-config-export")
@@ -409,33 +480,27 @@ def build(model: dict, path: str):
             for b in a.get("backends", []):
                 used.setdefault(b, []).append(a["id"])
         for b in cfg.get("backends", []):
-            cred = b["credentials"]
-            vals = [v.get("literal") for k in ("header", "query") for v in (cred.get(k) or {}).values()]
-            if cred.get("managedIdentity"):
-                auth = "managed identity"
-            elif any(v is True for v in vals):
-                auth = "key (literal)"
-            elif any(v is None for v in vals):
-                auth = "key (value hidden)"
-            elif vals:
-                auth = "key (named value)"
-            else:
-                auth = "none in backend (policy may add it)"
             rows.append(
                 [
                     i["name"],
                     b["name"],
                     b["type"],
+                    b["circuitBreaker"],
                     b["host"],
                     provider_for(b["url"]) or ("MCP / REST" if b["host"] else ""),
-                    auth,
+                    entity_auth(b) or "none in backend (policy may add it)",
                     b["poolMembers"],
-                    b["circuitBreaker"],
                     used.get(b["name"], []),
                 ]
             )
-    table(ws, ["Instance", "Backend", "Type", "Host", "Provider", "Auth", "Pool members", "Circuit breaker", "Used by APIs"], rows)
-    W(ws, [28, 26, 9, 40, 18, 22, 30, 9, 30])
+    table(
+        ws,
+        ["Instance", "Backend object", "Type", "Circuit breaker", "Host", "Provider", "Auth", "Pool members", "Used by APIs"],
+        rows,
+        start_row=r,
+        title="Backend objects in API Management",
+    )
+    W(ws, [28, 24, 18, 16, 40, 24, 36, 24, 26, 24, 24, 28, 28, 10, 7, 7, 8, 20, 44])
 
     # Policies
     ws = wb.create_sheet("Policies")
@@ -733,7 +798,7 @@ def build(model: dict, path: str):
         for i in insts
         for k, m in sorted(i["modules"].items())
     ]
-    for g in ("drift", "consumers"):
+    for g in ("drift", "consumers", "backends"):
         if model.get(g):
             rows.append(
                 ["(all)", model[g].get("module"), model[g].get("status"), model[g].get("reason", ""), len(model[g].get("findings", []))]
@@ -752,6 +817,95 @@ def build(model: dict, path: str):
 V2_URL = "https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview"
 AIGW_URL = "https://aka.ms/aigateway/docs"
 STEP_FILL = {"done": "C6EFCE", "to do": "FFE699", "blocked": "F8CBAD", "check": "EDEDED"}
+
+
+def _end_to_end_sheet(wb, model):
+    ws = wb.create_sheet("End to end")
+    r = _intro(
+        ws,
+        "End to end: consumers, APIs and backends",
+        [
+            "Read each row from left to right: who calls, which API, and what is behind it.",
+            "Start with the two tables on top: they show how complete this view is, and what to ask your teams.",
+        ],
+    )
+    r = table(
+        ws,
+        [
+            "Instance",
+            "APIs",
+            "APIs with a caller",
+            "APIs with a backend",
+            "Log window (days)",
+            "Calls",
+            "% from a named app",
+            "% from a key only",
+            "% unknown caller",
+        ],
+        [
+            [
+                v["instance"],
+                v["apis"],
+                v["apisWithCaller"],
+                v["apisWithBackend"],
+                v["windowDays"],
+                v["calls"] if v["calls"] is not None else "no logs",
+                v["appPercent"],
+                v["keyPercent"],
+                v["unknownPercent"],
+            ]
+            for v in model["visibility"]
+        ],
+        start_row=r,
+        title="How complete is this view?",
+    )
+    r = table(
+        ws, ["Instance", "What we could not see", "What to do"], [list(x) for x in model["blindSpots"]], start_row=r, title="Blind spots"
+    )
+    table(
+        ws,
+        [
+            "Instance",
+            "Consumer",
+            "Identified by",
+            "Behind the client IP",
+            "API",
+            "Workload type",
+            "MCP tools or AI models",
+            "Backend",
+            "Backend kind",
+            "Azure resource",
+            "Requests",
+            "4xx",
+            "Last seen",
+            "Status",
+        ],
+        [
+            [
+                x["instance"],
+                x["consumer"],
+                x["identifiedBy"],
+                x["network"],
+                x["api"],
+                x["familyLabel"],
+                x["uses"],
+                x["backend"],
+                x["backendKind"],
+                x["azureResource"],
+                x.get("requests"),
+                x.get("errors4xx"),
+                x.get("lastSeen"),
+                x["status"],
+            ]
+            for x in model["flow"]
+        ],
+        start_row=r,
+        title="Who calls what, and what is behind it",
+    )
+    if model["flow"]:
+        last = r + 1 + len(model["flow"])
+        ws.auto_filter.ref = f"A{r + 1}:N{last}"
+    W(ws, [30, 44, 44, 34, 24, 20, 30, 42, 24, 36, 10, 8, 20, 30])
 
 
 def _intro(ws, title: str, lines: list[str]) -> int:

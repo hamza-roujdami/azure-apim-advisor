@@ -103,6 +103,14 @@ def instance(name: str, rg: str, env: str) -> dict[str, dict]:
                         "keyVault": {} if dev else {"secretIdentifier": "https://kv/secrets/x", "lastStatus": {"code": "Success"}},
                     },
                 },
+                {
+                    "name": "billing-url",
+                    "properties": {
+                        "displayName": "billing-url",
+                        "value": "https://svc:urlpassword@billing.contoso.example/v1?code=urlsecret",
+                    },
+                },
+                {"name": "claims-host", "properties": {"displayName": "claims-host", "value": "claims.contoso.example"}},
             ]
         },
         f"{r}/apis": {
@@ -113,13 +121,23 @@ def instance(name: str, rg: str, env: str) -> dict[str, dict]:
                     "properties": {
                         "displayName": "Orders",
                         "path": "orders",
-                        "serviceUrl": "https://orders.contoso.example",
+                        "serviceUrl": "https://orders.contoso.example/api" + ("?code=urlsecret" if dev else ""),
                         "subscriptionRequired": True,
                     },
                 },
                 {
                     "name": "orders-mcp",
-                    "properties": {"displayName": "Orders MCP", "path": "orders-mcp", "type": "mcp", "subscriptionRequired": True},
+                    "properties": {
+                        "displayName": "Orders MCP",
+                        "path": "orders-mcp",
+                        "type": "mcp",
+                        "subscriptionRequired": True,
+                        "mcpTools": [{"name": "list_orders", "operationId": f"{r}/apis/orders/operations/list"}],
+                    },
+                },
+                {
+                    "name": "billing",
+                    "properties": {"displayName": "Billing", "path": "billing", "serviceUrl": "https://{{claims-host}}/v1"},
                 },
                 {"name": "public-status", "properties": {"displayName": "Status", "path": "status", "subscriptionRequired": False}},
             ]
@@ -137,6 +155,11 @@ def instance(name: str, rg: str, env: str) -> dict[str, dict]:
         f"{r}/apis/chat/operations": {
             "value": [{"name": "completions", "properties": {"method": "POST", "urlTemplate": "/deployments/{d}/chat/completions"}}]
         },
+        f"{r}/apis/billing/policies/policy": _policy(
+            '<policies><inbound><base /><set-backend-service base-url="{{billing-url}}" /><authentication-certificate certificate-id="c" />'
+            '<send-request mode="new"><set-url>https://audit.contoso.example/log' + ("?code=urlsecret" if dev else "") + "</set-url>"
+            '<set-header name="x-api-key"><value>{{chat-key}}</value></set-header></send-request></inbound></policies>'
+        ),
         f"{r}/apis/orders/operations": {"value": [{"name": "list", "properties": {"method": "GET", "urlTemplate": "/orders"}}]},
         f"{r}/apis/orders-mcp/policies/policy": _policy(
             '<policies><outbound><set-variable name="b" value="@(context.Response.Body.As&lt;string&gt;())" /></outbound></policies>'
@@ -191,6 +214,8 @@ def instance(name: str, rg: str, env: str) -> dict[str, dict]:
 
 
 AID = f"/subscriptions/{SUB}/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/fdy-contoso"
+RG = f"/subscriptions/{SUB}/resourceGroups/rg-apps/providers"
+OID = f"/subscriptions/{SUB}/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/contoso-ai"
 PROJECT_ENDPOINT = "https://fdy-contoso.services.ai.azure.com/api/projects/proj"
 
 
@@ -198,7 +223,75 @@ def consumers() -> dict[str, dict]:
     prod = "https://apim-contoso-prod.azure-api.net"
     return {
         f"/subscriptions/{SUB}/providers/Microsoft.CognitiveServices/accounts": {
-            "value": [{"id": AID, "name": "fdy-contoso", "kind": "AIServices", "properties": {"endpoints": {}}}]
+            "value": [
+                {"id": AID, "name": "fdy-contoso", "kind": "AIServices", "properties": {"endpoints": {}}},
+                {"id": OID, "name": "contoso-ai", "kind": "OpenAI", "properties": {"endpoint": "https://contoso-ai.openai.azure.com/"}},
+            ]
+        },
+        f"{OID}/deployments": {"value": [{"name": "chat-prod", "properties": {"model": {"name": "gpt-4.1-mini"}}}]},
+        f"/subscriptions/{SUB}/providers/Microsoft.Web/sites": {
+            "value": [
+                {
+                    "id": f"{RG}/Microsoft.Web/sites/orders-api",
+                    "name": "orders-api",
+                    "kind": "app,linux",
+                    "properties": {
+                        "defaultHostName": "orders-api.azurewebsites.net",
+                        "hostNames": ["orders.contoso.example"],
+                        "outboundIpAddresses": "20.7.7.7,20.7.7.8",
+                    },
+                }
+            ]
+        },
+        f"/subscriptions/{SUB}/providers/Microsoft.ContainerService/managedClusters": {
+            "value": [
+                {
+                    "id": f"{RG}/Microsoft.ContainerService/managedClusters/aks-contoso",
+                    "name": "aks-contoso",
+                    "properties": {"agentPoolProfiles": [{"vnetSubnetID": f"{RG}/Microsoft.Network/virtualNetworks/vnet/subnets/aks"}]},
+                }
+            ]
+        },
+        f"/subscriptions/{SUB}/providers/Microsoft.Network/networkInterfaces": {
+            "value": [
+                {
+                    "id": f"{RG}/Microsoft.Network/networkInterfaces/nic1",
+                    "name": "nic1",
+                    "properties": {
+                        "virtualMachine": {"id": f"{RG}/Microsoft.Compute/virtualMachines/vm-batch"},
+                        "ipConfigurations": [{"properties": {"privateIPAddress": "10.0.2.4"}}],
+                    },
+                }
+            ]
+        },
+        f"/subscriptions/{SUB}/providers/Microsoft.Network/publicIPAddresses": {
+            "value": [
+                {
+                    "id": f"{RG}/Microsoft.Network/publicIPAddresses/pip-agw",
+                    "name": "pip-agw",
+                    "properties": {
+                        "ipAddress": "20.5.5.5",
+                        "ipConfiguration": {"id": f"{RG}/Microsoft.Network/applicationGateways/agw-contoso/frontendIPConfigurations/f"},
+                    },
+                }
+            ]
+        },
+        f"/subscriptions/{SUB}/providers/Microsoft.Network/virtualNetworks": {
+            "value": [
+                {
+                    "id": f"{RG}/Microsoft.Network/virtualNetworks/vnet",
+                    "name": "vnet",
+                    "properties": {
+                        "subnets": [
+                            {
+                                "id": f"{RG}/Microsoft.Network/virtualNetworks/vnet/subnets/aks",
+                                "name": "aks",
+                                "properties": {"addressPrefix": "10.0.3.0/24"},
+                            }
+                        ]
+                    },
+                }
+            ]
         },
         f"/subscriptions/{SUB}/providers/Microsoft.ApiManagement/skus": {
             "value": [
@@ -301,7 +394,19 @@ class FakeAzure:
                 {"ApiId": "orders", "ApimSubscriptionId": "team-a", "CallerIpAddress": "20.1.1.1", "requests": 40, "r4xx": 0},
                 {"ApiId": "chat", "ApimSubscriptionId": "team-a", "CallerIpAddress": "1.2.3.4", "requests": 10, "r4xx": 0},
                 {"ApiId": "orders", "ApimSubscriptionId": "", "CallerIpAddress": "9.9.9.9", "requests": 5, "r4xx": 5},
+                {"ApiId": "public-status", "ApimSubscriptionId": "", "CallerIpAddress": "10.0.2.4", "requests": 8, "r4xx": 0},
+                {"ApiId": "public-status", "ApimSubscriptionId": "", "CallerIpAddress": "20.5.5.5", "requests": 6, "r4xx": 0},
+                {"ApiId": "billing", "ApimSubscriptionId": "team-a", "CallerIpAddress": "10.0.3.9", "requests": 7, "r4xx": 0},
+                {"ApiId": "orders", "ApimSubscriptionId": "team-a", "CallerIpAddress": "20.7.7.7", "requests": 3, "r4xx": 0},
             ]
+        if "by ApiId, BackendId, Host" in query:
+            return [
+                {"ApiId": "orders", "BackendId": "", "Host": "orders.contoso.example", "requests": 45, "b5xx": 1, "r429": 0, "p95Ms": 90},
+                {"ApiId": "orders", "BackendId": "", "Host": "orders-old.contoso.example", "requests": 2, "b5xx": 2, "r429": 0, "p95Ms": 9},
+                {"ApiId": "chat", "BackendId": "chat-openai-endpoint", "Host": "contoso-ai.openai.azure.com", "requests": 10, "b5xx": 0},
+            ]
+        if "by ApiId, ModelName, DeploymentName" in query:
+            return [{"ApiId": "chat", "ModelName": "gpt-4.1-mini", "DeploymentName": "chat-prod", "calls": 10}]
         if "| top 500 by requests" in query and "by ApiId" in query:
             return [{"ApiId": "orders", "requests": 45, "r429": 15}, {"ApiId": "chat", "requests": 10, "r429": 0}]
         if "by ModelName" in query:

@@ -5,7 +5,8 @@ Sources, all read-only:
   and agent definitions (data-plane GET) whose model, MCP tools or environment reference the gateway.
 - Container Apps whose environment variables reference a gateway host. Values are inspected in
   memory to find the host and are never written; only variable names are kept.
-- Gateway logs: callers per API by subscription key and client IP, matched to known apps.
+- Gateway logs: callers per API by subscription key and client IP, matched to known apps, then to
+  the Azure resource or subnet that owns the IP (VMs, AKS, App Service, Application Gateway...).
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import re
 
 from assess.azure import AccessError, ReadOnlyAzure
+from assess.estate import Estate
 from assess.rules import finding
 
 COG_API = "2025-06-01"
@@ -250,7 +252,7 @@ def _container_apps(az: ReadOnlyAzure, sub: str, gw: Gateways, notes: list[str])
     return rows, ip_map
 
 
-def run(az: ReadOnlyAzure, instances: list, inventories: dict, configs: dict, usages: dict, extra_subscriptions=()) -> dict:
+def run(az: ReadOnlyAzure, instances: list, inventories: dict, configs: dict, usages: dict, estate: Estate, extra_subscriptions=()) -> dict:
     gw = Gateways(inventories, configs)
     notes: list[str] = []
     subs = sorted({i.subscription_id for i in instances} | set(extra_subscriptions or []))
@@ -283,6 +285,8 @@ def run(az: ReadOnlyAzure, instances: list, inventories: dict, configs: dict, us
                     "errors4xx": r.get("r4xx", 0),
                     "lastSeen": r.get("lastSeen", ""),
                     "attributedTo": "Subscription key" if sid else "Unknown",
+                    "network": "",
+                    "viaHop": False,
                 }
             )
     for c in consumers:
@@ -299,9 +303,52 @@ def run(az: ReadOnlyAzure, instances: list, inventories: dict, configs: dict, us
             c["requests"] = sum(t["requests"] for t in hits)
             for t in hits:
                 t["caller"], t["attributedTo"] = c["consumer"], "Container App"
+    consumers += _from_network(traffic, estate)
 
     findings = _findings(instances, by_inst, consumers, traffic, configs, usages)
     return {"data": {"consumers": consumers, "traffic": traffic, "notes": notes}, "findings": findings}
+
+
+def _from_network(traffic: list[dict], estate: Estate) -> list[dict]:
+    """Name the Azure resource behind each client IP. Workloads become consumers; gateways and proxies do not."""
+    found: dict[tuple, dict] = {}
+    for t in traffic:
+        seen = estate.attribute(t["callerIp"])
+        if not seen:
+            continue
+        t["network"] = seen["label"] + ("" if seen["exact"] else " (likely)")
+        t["viaHop"] = seen["hop"]
+        if seen["hop"] or t["attributedTo"] == "Container App":
+            continue
+        workloads = [o for o in seen["owners"] if o["type"] != "Subnet"]
+        kinds = sorted({o["type"] for o in workloads})
+        name = ", ".join(o["name"] for o in workloads[:3]) + (f" and {len(workloads) - 3} more" if len(workloads) > 3 else "")
+        # A shared outbound IP or subnet only suggests the app, so the caller itself keeps its log name.
+        if seen["exact"] and t["attributedTo"] == "Unknown":
+            t["caller"], t["attributedTo"] = name, kinds[0]
+        keyed = bool(t["subscription"])
+        row = found.setdefault(
+            (t["instance"], name, keyed),
+            {
+                "consumer": name,
+                "type": " or ".join(kinds),
+                "location": ", ".join(sorted({o["resourceGroup"] for o in workloads})),
+                "instance": t["instance"],
+                "apis": [],
+                "auth": "subscription key" if keyed else "",
+                "via": "client IP in gateway logs",
+                "evidence": "This resource owns the client IP."
+                if seen["exact"]
+                else "Likely match: the client IP is a shared outbound IP or in this resource's subnet. Confirm with the owner.",
+                "confidence": "confirmed" if seen["exact"] else "likely",
+                "flags": [],
+                "requests": 0,
+            },
+        )
+        row["requests"] += t["requests"]
+        if t["api"] not in row["apis"]:
+            row["apis"].append(t["api"])
+    return list(found.values())
 
 
 def _findings(instances, by_inst, consumers, traffic, configs, usages) -> list[dict]:

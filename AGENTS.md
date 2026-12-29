@@ -1,8 +1,10 @@
 # azure-apim-advisor: instructions for coding agents
 
 Read-only assessment toolkit for Azure API Management **classic** instances (Developer, Basic, Standard, Premium)
-that carry REST APIs and AI workloads (model APIs, MCP servers, agents). It produces one Excel workbook in three
-parts: assess and harden, v2 upgrade (right v2 tier per instance), Azure AI Gateway.
+that carry REST APIs and AI workloads (model APIs, MCP servers, agents). **Assessment comes first; it is not a
+migration tool.** The goal is to understand the gateway end to end (consumers, APIs, policies, backends, AI models,
+MCP tools), then recommend improvements from Microsoft guidance. A move to v2 or Azure AI Gateway is one possible
+outcome. The result is one Excel workbook.
 
 To **run an assessment** for the user, use the `azure-apim-advisor` skill (`.agents/skills/azure-apim-advisor/SKILL.md`).
 
@@ -21,8 +23,9 @@ To **run an assessment** for the user, use the `azure-apim-advisor` skill (`.age
 
 ## Layout
 
-- `assess/modules/m01..m08_*.py`: inventory, configuration and workload types, AI governance, drift, usage,
-  security, target readiness, consumers.
+- `assess/modules/m01..m09_*.py`: inventory, configuration and workload types, AI governance, drift, usage,
+  security, target readiness, consumers, backends.
+- `assess/estate.py`: names the Azure resources behind client IPs and backend hosts (ARM GET only).
 - `rules/*.yaml`: titles, severities, recommendations, fixes and Learn links.
 - `assess/report/`: assessment model, Excel workbook, summary markdown.
 - `lab/`: Bicep, scripts and agents for the test lab (writes to Azure).

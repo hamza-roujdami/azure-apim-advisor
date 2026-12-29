@@ -8,7 +8,7 @@ from assess import cli
 from assess.azure import ReadOnlyAzure
 from assess.modules.m02_config import provider_for
 from assess.policy import metering_basis
-from assess.redact import looks_like_secret, redact_xml, summarize_credentials
+from assess.redact import looks_like_secret, redact_url, redact_xml, summarize_credentials
 from tests.fixtures.fake_arm import FakeAzure, all_fixtures
 
 CONFIG = """
@@ -116,7 +116,7 @@ def test_no_secret_in_outputs(out):
 def test_workbook_sheets(out):
     wb = load_workbook(out / "apim-assessment.xlsx")
     assert wb.sheetnames[-2:] == ["v2 upgrade", "Azure AI Gateway"]
-    assert {"Consumers", "Backends", "Findings", "Coverage"} <= set(wb.sheetnames)
+    assert {"End to end", "Consumers", "Backends", "Findings", "Coverage"} <= set(wb.sheetnames)
     fsheet = wb["Findings"]
     assert fsheet.max_row == len(findings(out)) + 1
     assert all(str(c.value).startswith("https://") for c in fsheet["L"][1:])
@@ -150,6 +150,97 @@ def test_consumers(out):
     assert "plain-secret-value" not in blob
 
 
+def _backends(out, instance="apim-contoso-prod"):
+    data = json.loads((out / "_all" / "09-backends.json").read_text())
+    assert data["status"] == "ok", data.get("reason")
+    return [b for b in data["data"]["backends"] if b["instance"] == instance]
+
+
+def test_backends_from_config_policies_and_logs(out):
+    rows = _backends(out)
+    by = {(b["api"], b["role"], b["host"]): b for b in rows}
+    orders = by[("orders", "Backend", "orders.contoso.example")]
+    assert (orders["source"], orders["kind"], orders["requests"]) == ("API service URL", "App Service", 45)
+    assert by[("orders", "Backend", "orders-old.contoso.example")]["source"] == "Seen in logs only"
+    chat = by[("chat", "Backend", "contoso-ai.openai.azure.com")]
+    assert chat["modelsUsed"] == ["chat-prod"] and chat["modelsAvailable"] == ["chat-prod (gpt-4.1-mini)"]
+    billing = by[("billing", "Backend", "billing.contoso.example")]
+    assert billing["source"] == "URL in policy" and billing["auth"] == "client certificate"  # not the send-request key
+    assert by[("billing", "Backend", "claims.contoso.example")]["source"] == "API service URL"
+    assert by[("billing", "Called by policy", "audit.contoso.example")]["auth"] == ""
+    mcp = next(b for b in rows if b["api"] == "orders-mcp")
+    assert (mcp["target"], mcp["tools"]) == ("orders", ["list_orders"])
+    assert next(b for b in rows if b["api"] == "public-status")["source"] == "Not found"
+
+
+def test_url_secrets_never_reach_the_outputs(out):
+    blob = "".join(p.read_text() for p in out.rglob("*.json")) + (out / "report.md").read_text()
+    values = [c for ws in load_workbook(out / "apim-assessment.xlsx") for row in ws.iter_rows(values_only=True) for c in row]
+    blob += " ".join(str(v) for v in values)
+    named = json.loads((out / "apim-contoso-prod" / "02-config-export.json").read_text())["data"]["namedValues"]
+    blob += json.dumps(named)
+    for secret in ("urlpassword", "urlsecret"):
+        assert secret not in blob
+    found = {(f["ruleId"], f["asset"]) for f in findings(out)}
+    assert {("SEC-003", "api:billing"), ("SEC-004", "orders")} <= found  # hidden, but still reported
+    hosts = {n["name"]: n["urlHost"] for n in named}
+    assert hosts["billing-url"] == "billing.contoso.example" and hosts["claims-host"] == "claims.contoso.example"
+    assert hosts["partner-key"] == ""  # a plain value that is not part of a URL is never kept
+
+
+def test_callers_named_from_the_network(out):
+    data = json.loads((out / "_all" / "08-consumers.json").read_text())["data"]
+    prod = {(t["api"], t["callerIp"]): t for t in data["traffic"] if t["instance"] == "apim-contoso-prod"}
+    vm = prod[("public-status", "10.0.2.4")]
+    assert (vm["caller"], vm["attributedTo"]) == ("vm-batch", "Virtual machine")
+    gateway = prod[("public-status", "20.5.5.5")]
+    assert gateway["network"] == "Application Gateway agw-contoso" and gateway["attributedTo"] == "Unknown"  # a hop is not the consumer
+    names = {(c["type"], c["consumer"]): c.get("confidence") for c in data["consumers"] if c["instance"] == "apim-contoso-prod"}
+    assert names[("Virtual machine", "vm-batch")] == "confirmed"
+    assert names[("AKS cluster", "aks-contoso")] == "likely"
+    assert names[("App Service", "orders-api")] == "likely"
+    assert not any("Application Gateway" in t for t, _ in names)
+
+
+def test_end_to_end_view(out):
+    from assess.report.model import load
+
+    m = load(out)
+    flow = {(r["consumer"], r["api"]): r for r in m["flow"] if r["instance"] == "apim-contoso-prod"}
+    assert flow[("orders-bot", "orders")]["backend"] == ["orders.contoso.example", "orders-old.contoso.example"]
+    agent = flow[("support-agent", "orders-mcp")]
+    assert agent["backend"][0] == "orders.contoso.example (through orders)" and agent["uses"] == ["list_orders"]
+    assert flow[("(none found)", "prod-only")]["status"] == "no calls seen"
+    assert any(r["consumer"] == "direct-agent" and r["status"] == "bypasses the gateway" for r in m["flow"])
+    v = next(x for x in m["visibility"] if x["instance"] == "apim-contoso-prod")
+    assert v["calls"] == 79 and v["appPercent"] == 61 and v["unknownPercent"] == 14
+    gaps = " ".join(g for _, g, _ in m["blindSpots"])
+    assert "Application Gateway agw-contoso" in gaps and "orders-old.contoso.example" in gaps
+
+
+def test_summary_columns_line_up(out):
+    ws = load_workbook(out / "apim-assessment.xlsx")["Summary"]
+    head = [c.value for c in ws[6]]
+    prod = next(row for row in ws.iter_rows(min_row=7, values_only=True) if row[0] == "apim-contoso-prod")
+    row = dict(zip(head, prod, strict=True))
+    assert row["Recommended v2 tier"] == "Premium v2" and row["AI Gateway in region"] in ("yes", "no")
+
+
+def test_estate_lookup_failure_does_not_stop_the_run(tmp_path, monkeypatch):
+    class Offline(FakeAzure):
+        def list(self, path, api_version, params=None):
+            if "Microsoft.Network" in path:
+                raise RuntimeError("network down")
+            return super().list(path, api_version, params)
+
+    FakeAzure.data = all_fixtures()
+    monkeypatch.setattr(cli, "ReadOnlyAzure", Offline)
+    (tmp_path / "i.yaml").write_text(CONFIG)
+    assert cli.main(["run", "--config", str(tmp_path / "i.yaml"), "--out", str(tmp_path / "out")]) == 0
+    data = json.loads((tmp_path / "out" / "_all" / "09-backends.json").read_text())
+    assert data["status"] == "ok" and "could not be listed" in " ".join(data["data"]["notes"])
+
+
 def test_readonly_client_refuses_writes():
     with pytest.raises(ValueError):
         ReadOnlyAzure()._send("PUT", "https://management.azure.com/x", "https://management.azure.com")
@@ -160,6 +251,8 @@ def test_redaction_and_detection():
         '<set-header name="api-key"><value>abc123literal</value></set-header><set-header name="api-key"><value>{{nv}}</value></set-header>'
     )
     assert n == 1 and "abc123literal" not in xml and "{{nv}}" in xml
+    url, n = redact_url("https://user:literalpw@h.example/x?a=1&amp;code=literalcode&key={key}&sig={{nv}}")
+    assert n == 2 and "literal" not in url and "{key}" in url and "{{nv}}" in url and "a=1" in url
     assert looks_like_secret("sk-" + "a" * 30)
     assert not looks_like_secret("{{named-value}}")
     assert not looks_like_secret("hello")

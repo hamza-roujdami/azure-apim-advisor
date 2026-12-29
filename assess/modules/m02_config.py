@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from assess import policy as pol
 from assess.azure import AccessError, ReadOnlyAzure
-from assess.redact import looks_like_secret, redact_xml, summarize_credentials
+from assess.redact import looks_like_secret, redact_url, redact_xml, summarize_credentials
 
 APIM_API = "2024-05-01"
 APIM_PREVIEW = "2025-09-01-preview"  # needed to see MCP / A2A API types; falls back if unsupported
@@ -44,7 +44,8 @@ AI_NAMES = re.compile(r"(openai|llm|gpt|model|inference|foundry|chat|embedding|a
 
 
 def host_of(url: str) -> str:
-    m = re.match(r"^[a-z]+://([^/:]+)", url or "", re.IGNORECASE)
+    # Skips "user:password@" so a credential can never be taken for the host.
+    m = re.match(r"^[a-z]+://(?:[^/@]*@)?([^/:?#]+)", url or "", re.IGNORECASE)
     return (m.group(1) if m else "").lower()
 
 
@@ -74,6 +75,12 @@ def _soft_list(az, path, version=APIM_API):
         return az.list(path, version)
     except AccessError:
         return None
+
+
+def _tool(t: dict) -> dict:
+    m = re.search(r"/apis/([^/]+)/operations/([^/]+)", t.get("operationId") or "", re.IGNORECASE)
+    api, operation = m.groups() if m else ("", "")
+    return {"name": t.get("name") or operation, "api": api.split(";")[0], "operation": operation}
 
 
 def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> dict:
@@ -110,7 +117,8 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
         backends[b["name"]] = {
             "name": b["name"],
             "type": bp.get("type") or ("Pool" if pool else "Single"),
-            "url": bp.get("url") or "",
+            "url": redact_url(bp.get("url") or "")[0],
+            "urlCredential": bool(redact_url(bp.get("url") or "")[1]),
             "host": host_of(bp.get("url") or ""),
             "resourceId": bool(bp.get("resourceId")),
             "poolMembers": [s.get("id", "").split("/")[-1] for s in pool],
@@ -121,8 +129,11 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
 
     # Named values: metadata only. Values of non-secret entries are inspected in memory and dropped.
     named_values = []
+    bare_values: dict[str, str] = {}  # in memory only; see the host lookup below
     for nv in _soft_list(az, f"{rid}/namedValues") or []:
         p = nv.get("properties", {})
+        if not p.get("secret"):
+            bare_values[p.get("displayName") or nv["name"]] = p.get("value") or ""
         named_values.append(
             {
                 "name": p.get("displayName") or nv["name"],
@@ -130,6 +141,7 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
                 "secret": bool(p.get("secret")),
                 "keyVault": bool((p.get("keyVault") or {}).get("secretIdentifier")),
                 "keyVaultStatus": ((p.get("keyVault") or {}).get("lastStatus") or {}).get("code", ""),
+                "urlHost": "" if p.get("secret") else host_of(p.get("value") or ""),
                 "plainValueLooksLikeSecret": (not p.get("secret")) and looks_like_secret(p.get("value")),
             }
         )
@@ -170,11 +182,13 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
             "name": p.get("displayName") or api_id,
             "path": p.get("path", ""),
             "type": (p.get("type") or p.get("apiType") or "http").lower(),
-            "serviceUrl": p.get("serviceUrl") or "",
+            "serviceUrl": redact_url(p.get("serviceUrl") or "")[0],
+            "serviceUrlCredential": bool(redact_url(p.get("serviceUrl") or "")[1]),
             "subscriptionRequired": p.get("subscriptionRequired", True),
             "protocols": p.get("protocols") or [],
             "mcpBackendId": (p.get("backendId") or "").split("/")[-1],
             "mcpTools": len(p.get("mcpTools") or []),
+            "tools": [_tool(t) for t in p.get("mcpTools") or []],
             "operations": ops,
             "diagnostics": diags,
         }
@@ -189,6 +203,15 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
                 apis.append(api)
                 for key, xml in found:
                     keep_policy(key, xml)
+
+    # "https://{{name}}/..." means the named value holds a host name. Keep the host in that case only.
+    url_text = "\n".join([*policies.values(), *(a["serviceUrl"] for a in apis), *(b["url"] for b in backends.values())])
+    for nv in named_values:
+        value = bare_values.get(nv["name"], "")
+        in_url = re.search(r"https?://\{\{\s*" + re.escape(nv["name"]) + r"\s*\}\}", url_text, re.IGNORECASE)
+        if in_url and not nv["urlHost"] and not looks_like_secret(value):
+            nv["urlHost"] = host_of(f"https://{value}")
+    bare_values.clear()
 
     # Products
     products = []

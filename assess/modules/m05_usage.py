@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 from assess.azure import AccessError, ReadOnlyAzure
 from assess.rules import finding
 
+MAX_ROWS = 2000
+
 
 class Skip(Exception):
     pass
@@ -30,7 +32,25 @@ def _queries(rid: str) -> dict[str, str]:
 | where isnotempty(ApiId)
 | summarize requests=count(), r4xx=countif(ResponseCode between (400 .. 499)), lastSeen=max(TimeGenerated)
     by ApiId, ApimSubscriptionId, CallerIpAddress
-| top 500 by requests""",
+| top """
+        + f"{MAX_ROWS} by requests",
+        # Host only: full backend URLs can carry keys or personal data.
+        "backends": gw
+        + """
+| where isnotempty(BackendUrl) and isnotempty(ApiId)
+| extend Host=tolower(tostring(parse_url(BackendUrl).Host))
+| summarize requests=count(), b5xx=countif(BackendResponseCode >= 500), r429=countif(BackendResponseCode == 429),
+    p95Ms=percentile(BackendTime, 95), lastSeen=max(TimeGenerated) by ApiId, BackendId, Host
+| top """
+        + f"{MAX_ROWS} by requests",
+        "modelsByApi": llm
+        + """
+| summarize ModelName=take_anyif(ModelName, isnotempty(ModelName)), DeploymentName=take_anyif(DeploymentName, isnotempty(DeploymentName))
+    by CorrelationId
+| join kind=inner ("""
+        + gw
+        + """ | project CorrelationId, ApiId) on CorrelationId
+| summarize calls=count() by ApiId, ModelName, DeploymentName | order by calls desc | take 500""",
         "peakHour": gw + " | summarize requests=count() by hour=bin(TimeGenerated, 1h) | top 1 by requests",
         "tokensByModel": llm
         + """
