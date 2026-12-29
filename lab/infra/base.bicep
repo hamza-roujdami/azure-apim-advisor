@@ -1,5 +1,5 @@
 // Lab base: shared services, a Foundry account with a project and models, a VNet,
-// one classic API Management Standard instance that carries every scenario,
+// three classic API Management instances (dev, uat, prod),
 // and a Container Apps environment for self-hosted agents.
 // LAB ONLY. This writes to the lab subscription. The assessment tool itself never writes.
 
@@ -20,9 +20,12 @@ param caCertificateBase64 string = ''
 param fakeSecretValue string = newGuid()
 
 var suffix = substring(uniqueString(resourceGroup().id), 0, 5)
-// One classic Standard instance (fast to provision). Legacy TLS is on deliberately (a hardening finding and a v2 workaround).
-// Classic Standard has no VNet injection; set sku 'Premium' and vnet true to test VNet scenarios (60-90 min to provision).
-var envs = [
+// Classic instances to deploy, with their environment. Legacy TLS is on deliberately (a hardening finding and a v2 workaround).
+// Developer, Basic and Standard have no VNet injection here; use sku 'Premium' with vnet true to test it (60-90 min to provision).
+@description('Classic instances: name (environment), sku, legacyTls, vnet. Use each SKU once: the SKU is part of the name.')
+param envs array = [
+  { name: 'dev', sku: 'Developer', legacyTls: true, vnet: false }
+  { name: 'uat', sku: 'Basic', legacyTls: false, vnet: false }
   { name: 'prod', sku: 'Standard', legacyTls: true, vnet: false }
 ]
 
@@ -220,7 +223,7 @@ resource acaEnv 'Microsoft.App/managedEnvironments@2024-03-01' = {
   }
 }
 
-output apimName string = apim[0].name
+output apims array = [for (e, i) in envs: { env: e.name, name: apim[i].name, sku: e.sku }]
 output foundryName string = foundry.name
 output projectName string = project.name
 output kvName string = kv.name

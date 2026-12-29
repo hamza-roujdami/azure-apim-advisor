@@ -23,6 +23,4 @@ jobs:
       - name: Lab Bicep builds
         run: |
           az bicep install
-          az bicep build -f lab/infra/base.bicep --stdout > /dev/null
-          az bicep build -f lab/infra/scenarios.bicep --stdout > /dev/null
-          az bicep build -f lab/infra/consumers.bicep --stdout > /dev/null
+          for f in lab/infra/*.bicep; do az bicep build -f "$f" --stdout > /dev/null; done

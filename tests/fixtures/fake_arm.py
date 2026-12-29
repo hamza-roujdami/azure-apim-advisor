@@ -110,6 +110,7 @@ def instance(name: str, rg: str, env: str) -> dict[str, dict]:
                         "value": "https://svc:urlpassword@billing.contoso.example/v1?code=urlsecret",
                     },
                 },
+                {"name": f"lc-{env}", "properties": {"displayName": f"Logger-Credentials--{env}", "secret": True}},
                 {"name": "claims-host", "properties": {"displayName": "claims-host", "value": "claims.contoso.example"}},
             ]
         },
@@ -394,21 +395,37 @@ class FakeAzure:
                 {"ApiId": "orders", "ApimSubscriptionId": "team-a", "CallerIpAddress": "20.1.1.1", "requests": 40, "r4xx": 0},
                 {"ApiId": "chat", "ApimSubscriptionId": "team-a", "CallerIpAddress": "1.2.3.4", "requests": 10, "r4xx": 0},
                 {"ApiId": "orders", "ApimSubscriptionId": "", "CallerIpAddress": "9.9.9.9", "requests": 5, "r4xx": 5},
+                {"ApiId": "orders", "ApimSubscriptionId": "team-a", "CallerIpAddress": "127.0.0.1", "requests": 1, "r4xx": 0},
                 {"ApiId": "public-status", "ApimSubscriptionId": "", "CallerIpAddress": "10.0.2.4", "requests": 8, "r4xx": 0},
                 {"ApiId": "public-status", "ApimSubscriptionId": "", "CallerIpAddress": "20.5.5.5", "requests": 6, "r4xx": 0},
                 {"ApiId": "billing", "ApimSubscriptionId": "team-a", "CallerIpAddress": "10.0.3.9", "requests": 7, "r4xx": 0},
                 {"ApiId": "orders", "ApimSubscriptionId": "team-a", "CallerIpAddress": "20.7.7.7", "requests": 3, "r4xx": 0},
             ]
+        if "where isempty(ApiId)" in query:
+            return [{"requests": 30, "callers": 4}]
         if "by ApiId, BackendId, Host" in query:
             return [
                 {"ApiId": "orders", "BackendId": "", "Host": "orders.contoso.example", "requests": 45, "b5xx": 1, "r429": 0, "p95Ms": 90},
-                {"ApiId": "orders", "BackendId": "", "Host": "orders-old.contoso.example", "requests": 2, "b5xx": 2, "r429": 0, "p95Ms": 9},
+                {
+                    "ApiId": "orders",
+                    "BackendId": "",
+                    "Host": "orders-old.contoso.example",
+                    "requests": 2,
+                    "noAnswer": 1,
+                    "b5xx": 1,
+                    "r429": 0,
+                    "p95Ms": 9,
+                },
                 {"ApiId": "chat", "BackendId": "chat-openai-endpoint", "Host": "contoso-ai.openai.azure.com", "requests": 10, "b5xx": 0},
             ]
         if "by ApiId, ModelName, DeploymentName" in query:
             return [{"ApiId": "chat", "ModelName": "gpt-4.1-mini", "DeploymentName": "chat-prod", "calls": 10}]
         if "| top 500 by requests" in query and "by ApiId" in query:
-            return [{"ApiId": "orders", "requests": 45, "r429": 15}, {"ApiId": "chat", "requests": 10, "r429": 0}]
+            return [
+                {"ApiId": "orders", "requests": 45, "r429": 15},
+                {"ApiId": "chat", "requests": 10, "r429": 0},
+                {"ApiId": "public-status", "requests": 14, "r429": 0},
+            ]
         if "by ModelName" in query:
             return [
                 {

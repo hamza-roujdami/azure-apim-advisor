@@ -12,6 +12,7 @@ Sources, all read-only:
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 
 from assess.azure import AccessError, ReadOnlyAzure
 from assess.estate import Estate
@@ -125,7 +126,7 @@ def _foundry(az: ReadOnlyAzure, sub: str, gw: Gateways, notes: list[str]) -> lis
             try:
                 listing = az.get_data(f"{endpoint.rstrip('/')}/agents?api-version=v1", FOUNDRY_DATA)
             except AccessError as e:
-                notes.append(f"Agents in {where} not readable ({e.status}); grant Azure AI User to list them.")
+                notes.append(f"Agents in {where} not readable ({e.status}); grant Foundry User to list them.")
                 continue
             for ag in listing.get("data", []):
                 rows += _agent_rows(ag, where, conns, own_hosts, gw)
@@ -287,6 +288,7 @@ def run(az: ReadOnlyAzure, instances: list, inventories: dict, configs: dict, us
                     "attributedTo": "Subscription key" if sid else "Unknown",
                     "network": "",
                     "viaHop": False,
+                    "appKnown": False,
                 }
             )
     for c in consumers:
@@ -313,17 +315,23 @@ def _from_network(traffic: list[dict], estate: Estate) -> list[dict]:
     """Name the Azure resource behind each client IP. Workloads become consumers; gateways and proxies do not."""
     found: dict[tuple, dict] = {}
     for t in traffic:
+        if t["callerIp"] in ("127.0.0.1", "::1"):
+            t["network"] = "This gateway (an MCP server calling its REST API)"
+            continue
+        if t["attributedTo"] == "Container App":
+            continue  # already named from its settings; the IP is shared
         seen = estate.attribute(t["callerIp"])
         if not seen:
             continue
         t["network"] = seen["label"] + ("" if seen["exact"] else " (likely)")
         t["viaHop"] = seen["hop"]
-        if seen["hop"] or t["attributedTo"] == "Container App":
+        if seen["hop"]:
             continue
         workloads = [o for o in seen["owners"] if o["type"] != "Subnet"]
         kinds = sorted({o["type"] for o in workloads})
         name = ", ".join(o["name"] for o in workloads[:3]) + (f" and {len(workloads) - 3} more" if len(workloads) > 3 else "")
         # A shared outbound IP or subnet only suggests the app, so the caller itself keeps its log name.
+        t["appKnown"] = seen["exact"]
         if seen["exact"] and t["attributedTo"] == "Unknown":
             t["caller"], t["attributedTo"] = name, kinds[0]
         keyed = bool(t["subscription"])
@@ -364,12 +372,14 @@ def _findings(instances, by_inst, consumers, traffic, configs, usages) -> list[d
                 )
             )
         if "bypass" in c["flags"]:
-            f.append(finding("CON-002", inst, f"{c['consumer']} in {c['location']}: {c['via']}.", asset))
+            # The agent uses no gateway, so no instance should carry this finding.
+            nowhere = SimpleNamespace(name="(no gateway)", environment="")
+            f.append(finding("CON-002", nowhere, f"{c['consumer']} in {c['location']}: {c['via']}.", asset))
         for fl in c["flags"]:
             if fl.startswith("plainKey:"):
                 f.append(
                     finding(
-                        "CON-003", inst, f"Plain environment variable(s) {fl.split(':', 1)[1]} hold a credential (value not read).", asset
+                        "CON-003", inst, f"Plain environment variable(s) {fl.split(':', 1)[1]} hold a credential (value not kept).", asset
                     )
                 )
     for name, u in usages.items():
@@ -380,7 +390,10 @@ def _findings(instances, by_inst, consumers, traffic, configs, usages) -> list[d
         seen_subs = {t["subscription"] for t in traffic if t["instance"] == name}
         for s in cfg.get("subscriptions", []):
             if s["state"] == "active" and not s["builtIn"] and s["name"] not in seen_subs and s["id"] not in seen_subs:
-                f.append(finding("CON-004", inst, f"No calls with this key in the last {u.get('windowDays')} days.", s["id"]))
+                scope = "all APIs" if s["scopeLevel"] == "allApis" else f"{s['scopeLevel']} {s['scopeTarget']}"
+                f.append(
+                    finding("CON-004", inst, f"Key '{s['name']}' for {scope}: no calls in the last {u.get('windowDays')} days.", s["id"])
+                )
         logged = {t["api"] for t in traffic if t["instance"] == name}
         if logged:
             for a in cfg.get("apis", []):

@@ -439,6 +439,7 @@ def build(model: dict, path: str):
             "Models available",
             "MCP tools",
             "Requests",
+            "No answer",
             "5xx",
             "429",
             "p95 ms",
@@ -461,6 +462,7 @@ def build(model: dict, path: str):
                 b["modelsAvailable"],
                 b["tools"],
                 b["requests"],
+                b.get("noAnswer"),
                 b.get("errors5xx"),
                 b.get("r429"),
                 b.get("p95Ms"),
@@ -500,7 +502,7 @@ def build(model: dict, path: str):
         start_row=r,
         title="Backend objects in API Management",
     )
-    W(ws, [28, 24, 18, 16, 40, 24, 36, 24, 26, 24, 24, 28, 28, 10, 7, 7, 8, 20, 44])
+    W(ws, [28, 24, 18, 16, 40, 24, 36, 24, 26, 24, 24, 28, 28, 10, 9, 7, 7, 8, 20, 44])
 
     # Policies
     ws = wb.create_sheet("Policies")

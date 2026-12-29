@@ -189,6 +189,7 @@ def _merge_logs(rows: list[dict], logs: list[dict]) -> list[dict]:
             }
             rows.append(row)
         row["requests"] = row.get("requests", 0) + (x.get("requests") or 0)
+        row["noAnswer"] = row.get("noAnswer", 0) + (x.get("noAnswer") or 0)
         row["errors5xx"] = row.get("errors5xx", 0) + (x.get("b5xx") or 0)
         row["r429"] = row.get("r429", 0) + (x.get("r429") or 0)
         row["p95Ms"] = max(row.get("p95Ms", 0), x.get("p95Ms") or 0)
@@ -211,6 +212,7 @@ def run(instances: list, inventories: dict, configs: dict, usages: dict, estate:
         logs: dict[str, list[dict]] = {}
         for x in queries.get("backends") or []:
             logs.setdefault((x.get("ApiId") or "").lower(), []).append(x)
+        api_calls = {(x.get("ApiId") or "").lower(): x.get("requests") or 0 for x in queries.get("topApis") or []}
         used_models: dict[str, list[str]] = {}
         for x in queries.get("modelsByApi") or []:
             name = x.get("DeploymentName") or x.get("ModelName")
@@ -223,6 +225,11 @@ def run(instances: list, inventories: dict, configs: dict, usages: dict, estate:
             if not rows:
                 note = "no backend found in configuration or logs; a policy may answer the call itself"
                 rows = [{"role": "Backend", "source": "Not found", "target": "", "host": "", "note": note, "auth": ""}]
+            calls = api_calls.get(key, 0)
+            if calls and has_logs and not any(r.get("requests") for r in rows) and api["family"] != "mcp":
+                own = f"{calls} calls reached this API but none reached a backend: API Management answered them (policy, cache or error)"
+                first = next(r for r in rows if r["role"] == "Backend")
+                first["note"] = own if first["source"] == "Not found" else "; ".join(x for x in (first["note"], own) if x)
             for r in rows:
                 if r["source"] == "MCP tools from a REST API":
                     kind, label, res = "REST API on this gateway", "", {}
@@ -247,7 +254,9 @@ def run(instances: list, inventories: dict, configs: dict, usages: dict, estate:
                         "tools": [t["name"] for t in api.get("tools") or [] if not r["target"] or t.get("api") in ("", r["target"])]
                         if is_main and api["family"] == "mcp"
                         else [],
-                        "requests": r.get("requests", 0 if has_logs else None),
+                        # The logs record the main backend only, not side calls made by policies or tools.
+                        "requests": r.get("requests", 0 if has_logs and is_main and r["host"] else None),
+                        "auth": r["auth"] or ("none found" if is_main and r["host"] else ""),
                     }
                 )
     return {"data": {"backends": out, "notes": estate.notes}, "findings": []}

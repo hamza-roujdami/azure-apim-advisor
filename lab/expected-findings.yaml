@@ -1,7 +1,17 @@
 # Findings the lab must produce (must) and must not produce (mustNot), per environment.
-# The lab is one classic Standard instance (environment "prod") holding hardened, partial and legacy patterns.
-# With a Premium instance and selfHostedGateway=true, also expect RDY-SHGW and RDY-VNET.
-# Run: python lab/check.py out
+# Three classic instances (dev: Developer, uat: Basic, prod: Standard) with the same hardened, partial and legacy patterns.
+# With a Premium instance and vnet true, also expect RDY-VNET.
+# Run lab/traffic.sh first (usage and consumer findings need logs), then: python lab/check.py out
+dev:
+  must: [SEC-001, SEC-002, SEC-003, SEC-005, SEC-006, SEC-007, SEC-008, SEC-009, SEC-010, SEC-015, OBS-003,
+         AI-001, AI-002, AI-003, AI-004, AI-007, AI-008, AI-010, CON-004, CON-005,
+         RDY-SHGW, RDY-CIPHERS, RDY-CACERTS, RDY-AIGW-REGION]
+  mustNot: [OBS-001, OBS-002, OBS-004, RDY-V2-REGION, CON-001, CON-002, CON-003]
+uat:
+  must: [SEC-001, SEC-002, SEC-003, SEC-005, SEC-006, SEC-007, SEC-010, SEC-015, OBS-003,
+         AI-001, AI-002, AI-003, AI-004, AI-007, AI-008, AI-010, CON-004,
+         RDY-CACERTS, RDY-AIGW-REGION, DRIFT-001]
+  mustNot: [SEC-008, SEC-009, RDY-SHGW, RDY-CIPHERS, OBS-001, OBS-002, OBS-004, RDY-V2-REGION]
 prod:
   must:
     # Security
@@ -9,13 +19,16 @@ prod:
     # Reliability and observability
      REL-003, OBS-003,
     # Usage (needs lab/traffic.sh within the usage window)
-     USE-001,
+     USE-001, USE-003,
     # AI governance and identity (partial and legacy model APIs, MCP servers)
      AI-001, AI-002, AI-003, AI-004, AI-007, AI-008, AI-010,
     # Consumers
-     CON-001, CON-002, CON-003, CON-004,
+     CON-001, CON-003, CON-004, CON-006,
     # Readiness
      RDY-CIPHERS, RDY-CACERTS, RDY-AIGW-REGION]
-  mustNot: [OBS-001, OBS-002, OBS-004, REL-001, RDY-V2-REGION]
+  mustNot: [OBS-001, OBS-002, OBS-004, REL-001, RDY-V2-REGION, RDY-SHGW, DRIFT-001]
   mustNotOnAsset:
     azure-openai: [AI-001, AI-002, AI-003, AI-004, AI-005, AI-006]
+# Findings about agents that use no gateway carry no environment.
+"":
+  must: [CON-002]

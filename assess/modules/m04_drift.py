@@ -35,6 +35,8 @@ def signatures(config: dict) -> dict[tuple[str, str], str]:
             f"{b['type']}|{sorted(b['poolMembers'])}|{b['circuitBreaker']}|{b['credentials'].get('managedIdentity')}"
         )
     for nv in config["namedValues"]:
+        if nv.get("systemManaged"):
+            continue  # created by API Management with a random name
         sig[("Named value", nv["name"])] = f"{nv['secret']}|{nv['keyVault']}"
     for p in config["products"]:
         sig[("Product", p["id"])] = f"{p['state']}|{p['approvalRequired']}|{sorted(p['apis'])}"

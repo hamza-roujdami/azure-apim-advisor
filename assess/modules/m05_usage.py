@@ -39,7 +39,7 @@ def _queries(rid: str) -> dict[str, str]:
         + """
 | where isnotempty(BackendUrl) and isnotempty(ApiId)
 | extend Host=tolower(tostring(parse_url(BackendUrl).Host))
-| summarize requests=count(), b5xx=countif(BackendResponseCode >= 500), r429=countif(BackendResponseCode == 429),
+| summarize requests=count(), noAnswer=countif(isnull(BackendResponseCode)), b5xx=countif(BackendResponseCode >= 500), r429=countif(BackendResponseCode == 429),
     p95Ms=percentile(BackendTime, 95), lastSeen=max(TimeGenerated) by ApiId, BackendId, Host
 | top """
         + f"{MAX_ROWS} by requests",
@@ -51,6 +51,7 @@ def _queries(rid: str) -> dict[str, str]:
         + gw
         + """ | project CorrelationId, ApiId) on CorrelationId
 | summarize calls=count() by ApiId, ModelName, DeploymentName | order by calls desc | take 500""",
+        "noApi": gw + " | where isempty(ApiId) | summarize requests=count(), callers=dcount(CallerIpAddress)",
         "peakHour": gw + " | summarize requests=count() by hour=bin(TimeGenerated, 1h) | top 1 by requests",
         "tokensByModel": llm
         + """

@@ -2,7 +2,7 @@
 
 > Community accelerator, not an official Microsoft tool. Validate findings against Microsoft Learn.
 
-Run: 2026-12-29T12:18:20Z · Instances: 2 · Findings: 64
+Run: 2026-12-29T15:03:20Z · Instances: 2 · Findings: 64
 
 Full detail is in **apim-assessment.xlsx**.
 
@@ -30,9 +30,9 @@ Full detail is in **apim-assessment.xlsx**.
 
 | Plan | APIs |
 |---|---|
-| wave 2 | 6 |
+| wave 2 | 7 |
 | stay on classic | 1 |
-| confirm or retire | 4 |
+| confirm or retire | 3 |
 
 ## Azure AI Gateway (AI workloads)
 
@@ -56,7 +56,7 @@ Full detail is in **apim-assessment.xlsx**.
 | Instance | APIs | With a caller | With a backend | Named app | Key only | Unknown |
 |---|---|---|---|---|---|---|
 | apim-contoso-dev | 5 | 0 | 4 | no logs | no logs | no logs |
-| apim-contoso-prod | 6 | 5 | 4 | 61% | 25% | 14% |
+| apim-contoso-prod | 6 | 5 | 4 | 60% | 26% | 14% |
 
 What this run could not see:
 
@@ -67,6 +67,7 @@ What this run could not see:
 - apim-contoso-prod: 11 calls have no known caller, on: orders, public-status. Ask the API owners who calls these, then require a subscription key or a Microsoft Entra token.
 - apim-contoso-prod: 1 subscription key(s) name a key, not an app: Team A. Ask the owner of each key which apps use it. One key can be shared by several apps.
 - apim-contoso-prod: Calls arrive through Application Gateway agw-contoso, which hides the original client IP. Check the access logs of that resource for the original callers.
+- apim-contoso-prod: 30 calls from 4 address(es) matched no API. They are not in the tables below. Usually wrong URLs or internet scanning. If you don't expect them, consider a web application firewall in front.
 - apim-contoso-prod: Backend address not known for: prod-only, public-status. A policy sets it or answers the call itself. Ask the API owner.
 - apim-contoso-prod: Owner not known for backend(s): billing.contoso.example, claims.contoso.example, orders-old.contoso.example. Ask who runs them. If they are in another Azure subscription, add it to consumerSubscriptions and run again.
 - (all): Apps on App Service, Functions, VMs and AKS are matched by IP address only, because their settings are not read. Confirm every match marked likely with the app owner.

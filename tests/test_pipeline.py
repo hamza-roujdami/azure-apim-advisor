@@ -170,7 +170,10 @@ def test_backends_from_config_policies_and_logs(out):
     assert by[("billing", "Called by policy", "audit.contoso.example")]["auth"] == ""
     mcp = next(b for b in rows if b["api"] == "orders-mcp")
     assert (mcp["target"], mcp["tools"]) == ("orders", ["list_orders"])
-    assert next(b for b in rows if b["api"] == "public-status")["source"] == "Not found"
+    status = next(b for b in rows if b["api"] == "public-status")
+    assert status["source"] == "Not found" and "14 calls reached this API but none reached a backend" in status["note"]
+    assert by[("orders", "Backend", "orders-old.contoso.example")]["noAnswer"] == 1
+    assert mcp["requests"] is None and by[("billing", "Called by policy", "audit.contoso.example")]["requests"] is None
 
 
 def test_url_secrets_never_reach_the_outputs(out):
@@ -195,6 +198,10 @@ def test_callers_named_from_the_network(out):
     assert (vm["caller"], vm["attributedTo"]) == ("vm-batch", "Virtual machine")
     gateway = prod[("public-status", "20.5.5.5")]
     assert gateway["network"] == "Application Gateway agw-contoso" and gateway["attributedTo"] == "Unknown"  # a hop is not the consumer
+    assert prod[("orders", "127.0.0.1")]["network"].startswith("This gateway")  # MCP server calling its REST API
+    assert prod[("orders", "20.1.1.1")]["network"] == ""  # Container App already named; its IP is shared
+    bypass = [f for f in findings(out) if f["ruleId"] == "CON-002"]
+    assert {f["instance"] for f in bypass} == {"(no gateway)"}
     names = {(c["type"], c["consumer"]): c.get("confidence") for c in data["consumers"] if c["instance"] == "apim-contoso-prod"}
     assert names[("Virtual machine", "vm-batch")] == "confirmed"
     assert names[("AKS cluster", "aks-contoso")] == "likely"
@@ -213,8 +220,11 @@ def test_end_to_end_view(out):
     assert flow[("(none found)", "prod-only")]["status"] == "no calls seen"
     assert any(r["consumer"] == "direct-agent" and r["status"] == "bypasses the gateway" for r in m["flow"])
     v = next(x for x in m["visibility"] if x["instance"] == "apim-contoso-prod")
-    assert v["calls"] == 79 and v["appPercent"] == 61 and v["unknownPercent"] == 14
+    assert v["calls"] == 80 and v["appPercent"] == 60 and v["unknownPercent"] == 14
     gaps = " ".join(g for _, g, _ in m["blindSpots"])
+    assert "30 calls from 4 address(es) matched no API" in gaps
+    drift = (out / "_all" / "04-drift.json").read_text()
+    assert "Logger-Credentials" not in drift
     assert "Application Gateway agw-contoso" in gaps and "orders-old.contoso.example" in gaps
 
 
@@ -288,3 +298,26 @@ def test_migrate_apim_output_is_scrubbed(tmp_path):
     f.write_text(json.dumps({"shared": {"namedValues": [{"id": "namedValue:k", "secret": False, "value": "plain-credential-value"}]}}))
     assert cli.scrub_migrate_apim(f) >= 1
     assert "plain-credential-value" not in f.read_text()
+
+
+def test_reads_are_retried_after_network_problems(monkeypatch):
+    import http.client
+    import io
+    import urllib.request
+
+    outcomes = [TimeoutError("read timed out"), http.client.RemoteDisconnected("gone"), io.BytesIO(b'{"ok": true}')]
+
+    def urlopen(req, timeout):
+        x = outcomes.pop(0)
+        if isinstance(x, Exception):
+            raise x
+        return x
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr("assess.azure.time.sleep", lambda s: None)
+    monkeypatch.setattr(ReadOnlyAzure, "_token", lambda self, resource: "t")
+    assert ReadOnlyAzure().get("/subscriptions/x", "2024-01-01") == {"ok": True}
+
+    outcomes[:] = [TimeoutError()] * 5
+    with pytest.raises(ConnectionError, match="after 5 attempts"):
+        ReadOnlyAzure().get("/subscriptions/x", "2024-01-01")

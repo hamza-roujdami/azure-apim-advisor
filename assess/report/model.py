@@ -131,7 +131,11 @@ def flow_rows(model: dict) -> list[dict]:
             "environment": a["environment"],
             "api": a["api"],
             "familyLabel": a["familyLabel"],
-            "backend": [(b["host"] or b["target"] or b["note"]) + (f" (through {b['through']})" if b.get("through") else "") for b in ends],
+            "backend": list(
+                dict.fromkeys(
+                    (b["host"] or b["target"] or b["note"]) + (f" (through {b['through']})" if b.get("through") else "") for b in ends
+                )
+            ),
             "backendKind": list(dict.fromkeys(b["kind"] for b in ends)),
             "azureResource": list(dict.fromkeys(b["azureResource"] for b in ends if b["azureResource"])),
             "uses": list(dict.fromkeys(x for b in mine for x in [*b["tools"], *(b["modelsUsed"] or b["modelsAvailable"] or [])])),
@@ -206,8 +210,8 @@ def visibility_rows(model: dict) -> list[dict]:
                 "apisWithBackend": len(with_backend),
                 "windowDays": mod(i, "05-usage").get("windowDays"),
                 "calls": total if calls else None,
-                "appPercent": share(lambda t: t["attributedTo"] not in ("Unknown", "Subscription key")),
-                "keyPercent": share(lambda t: t["attributedTo"] == "Subscription key"),
+                "appPercent": share(lambda t: t["attributedTo"] not in ("Unknown", "Subscription key") or t.get("appKnown")),
+                "keyPercent": share(lambda t: t["attributedTo"] == "Subscription key" and not t.get("appKnown")),
                 "unknownPercent": share(lambda t: t["attributedTo"] == "Unknown"),
             }
         )
@@ -250,7 +254,7 @@ def blind_spots(model: dict) -> list[tuple[str, str, str]]:
                     "Ask the API owners who calls these, then require a subscription key or a Microsoft Entra token.",
                 )
             )
-        by_key = sorted({t["subscription"] for t in calls if t["attributedTo"] == "Subscription key"})
+        by_key = sorted({t["subscription"] for t in calls if t["attributedTo"] == "Subscription key" and not t.get("appKnown")})
         if by_key:
             out.append(
                 (
@@ -266,6 +270,15 @@ def blind_spots(model: dict) -> list[tuple[str, str, str]]:
                     name,
                     f"Calls arrive through {_some(hops)}, which hides the original client IP.",
                     "Check the access logs of that resource for the original callers.",
+                )
+            )
+        no_api = (queries.get("noApi") or [{}])[0]
+        if no_api.get("requests"):
+            out.append(
+                (
+                    name,
+                    f"{no_api['requests']} calls from {no_api.get('callers')} address(es) matched no API. They are not in the tables below.",
+                    "Usually wrong URLs or internet scanning. If you don't expect them, consider a web application firewall in front.",
                 )
             )
         if cfg.get("workspaces"):

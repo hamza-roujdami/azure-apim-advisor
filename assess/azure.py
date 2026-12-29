@@ -7,6 +7,7 @@ Tokens come from the signed-in Azure CLI (`az login`).
 
 from __future__ import annotations
 
+import http.client
 import json
 import subprocess
 import time
@@ -73,11 +74,12 @@ class ReadOnlyAzure:
                 except Exception:
                     pass
                 raise AccessError(e.code, url, msg) from None
-            except urllib.error.URLError:
+            except (OSError, http.client.HTTPException) as e:
+                # Timeouts, dropped connections and DNS failures (URLError is an OSError). Reads are safe to repeat.
                 if attempt < 4:
                     time.sleep(2**attempt)
                     continue
-                raise
+                raise ConnectionError(f"Network problem after 5 attempts on {url.split('?')[0]} ({type(e).__name__})") from None
         raise RuntimeError(f"Gave up after retries: {url}")
 
     def get(self, path: str, api_version: str, params: dict | None = None) -> dict:

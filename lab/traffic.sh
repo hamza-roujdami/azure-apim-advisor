@@ -13,7 +13,7 @@ API_VER="2024-05-01"
 CHAT='{"messages":[{"role":"user","content":"Say hello in five words."}],"max_tokens":20}'
 MODEL_PATH="deployments/gpt-4.1-mini/chat/completions?api-version=2024-10-21"
 
-NAME="$(az apim list --subscription "$SUB" -g "$RG" --query "[0].name" -o tsv)"
+NAME="$(az apim list --subscription "$SUB" -g "$RG" --query "[?tags.environment=='prod'].name | [0]" -o tsv)"
 GW="https://$NAME.azure-api.net"
 key_for() { az rest --method post --url "https://management.azure.com/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.ApiManagement/service/$NAME/subscriptions/$1/listSecrets?api-version=$API_VER" --query primaryKey -o tsv; }
 call() { curl -s -m 120 -o /dev/null -w "%{http_code}\n" -X "$1" "$2" ${3:+-H "$3"} -H "Content-Type: application/json" ${4:+-d "$4"} || true; }

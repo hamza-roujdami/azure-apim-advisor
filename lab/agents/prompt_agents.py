@@ -4,7 +4,7 @@
 - legacy-agent:   model through the gateway connection that uses a shared API key (apim-legacy-models)
 - faq-agent:      model called directly in the project, bypassing the gateway
 
-Usage: python lab/agents/prompt_agents.py <project-endpoint> <gateway-url>
+Usage: python lab/agents/prompt_agents.py <project-endpoint> <gateway-url> <subscription-id>
 Auth: the signed-in Azure CLI user (needs the Azure AI User role on the project).
 """
 
@@ -21,7 +21,7 @@ API = "v1"
 
 def token() -> str:
     out = subprocess.run(
-        ["az", "account", "get-access-token", "--resource", "https://ai.azure.com", "--query", "accessToken", "-o", "tsv"],
+        ["az", "account", "get-access-token", "--subscription", sys.argv[3], "--resource", "https://ai.azure.com", "--query", "accessToken", "-o", "tsv"],
         capture_output=True,
         text=True,
         check=True,
