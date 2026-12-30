@@ -1,6 +1,6 @@
 # Contributing
 
-This is a prototype. Discuss substantial changes before implementing them, and use
+This is a community project. Discuss substantial changes before implementing them, and use
 fictional data in examples, tests, issues and pull requests.
 
 ## Local development
@@ -12,7 +12,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt pytest ruff
 python -m pytest
-python -m ruff check .
+python -m ruff check assess tests
 ```
 
 On Windows PowerShell, create the environment with `py -3 -m venv .venv` and activate

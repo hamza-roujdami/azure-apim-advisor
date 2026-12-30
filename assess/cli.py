@@ -177,7 +177,16 @@ def cmd_run(args) -> int:
     run["finishedAt"] = now()
     write(out / "run.json", run)
     log(f"\nCollection done: {run['apiCalls']} read-only calls.")
-    return cmd_report(args) if not args.no_report else 0
+    if not args.no_report:
+        cmd_report(args)
+    missing = [
+        i.name for i in cfg.instances if ("01" in wanted and i.name not in inventories) or ("02" in wanted and i.name not in configs)
+    ]
+    if missing:
+        log(
+            f"\nWARNING: not assessed: {', '.join(missing)}. Check the name, subscription ID, resource group and your roles (docs/access.md)."
+        )
+    return 1 if len(missing) == len(cfg.instances) else 0
 
 
 def migrate_apim(tool_dir: str, inst, d: Path):

@@ -21,7 +21,7 @@ Each instance holds three patterns side by side, so one run shows the full range
 | --- | --- |
 | Hardened | `azure-openai`: Entra token validation, backend pool with circuit breakers, managed identity, token limit per calling app, token metrics, content safety, LLM logging |
 | Partial | `azure-openai-team`: subscription keys, managed identity, token limit per subscription |
-| Legacy | `azure-openai-legacy` (no limits), `partner-llm` (literal key in policy and backend), `orders-mcp` (reads the response body), `learn-mcp` and `public-status` (anonymous), `invoices-api` (on a self-hosted gateway, Premium only) |
+| Legacy | `azure-openai-legacy` (no limits), `partner-llm` (literal key in policy and backend), `orders-mcp` (reads the response body), `learn-mcp` and `public-status` (anonymous), `invoices-api` (deployed to the self-hosted gateway on dev) |
 
 Plus: plain and APIM-stored secrets, a Key Vault named value, a subscription scoped to all APIs, a key with
 tracing on and no owner, an unused key, a product without approval, portal sign-up, and response-body logging.
@@ -36,7 +36,7 @@ python lab/check.py out                                       # compare with exp
 lab/teardown.sh <subscription-id> [resource-group]            # deletes the resource group
 ```
 
-Requirements: Bash, Azure CLI, `jq`, `openssl`, Python 3.11+, and `azd` with the Foundry extensions for the hosted
+Requirements: Bash, Azure CLI, `jq`, `openssl`, `ssh-keygen`, Python 3.11+, and `azd` with the Foundry extensions for the hosted
 agent. Creating agents needs the **Foundry User** role on the Foundry account.
 
 ## Notes

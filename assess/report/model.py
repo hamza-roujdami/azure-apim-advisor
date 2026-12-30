@@ -33,7 +33,8 @@ FAMILY_LABEL = {
 SCORING_NOTE = (
     "Score per pillar = 100 minus a penalty per distinct rule broken (high 15, medium 7, low 3, info 0), "
     "increased by 25% for each extra occurrence up to double. Overall = average of pillars. "
-    "Readiness findings are not scored: they describe the move, not the health."
+    "Readiness findings are not scored: they describe the move, not the health. "
+    "n/a means the instance could not be read: see the Coverage sheet."
 )
 
 CONTEXT_QUESTIONS = [
@@ -78,7 +79,12 @@ def load(out_dir: str | Path) -> dict:
     findings.sort(key=lambda x: (SEVERITY_ORDER.get(x["severity"], 9), x["instance"], x["ruleId"], x["asset"]))
 
     model = {"run": run, "instances": instances, "drift": drift, "consumers": consumers, "backends": backends, "findings": findings}
-    model["scores"] = {i["name"]: scores([f for f in findings if f["instance"] == i["name"]]) for i in instances}
+    model["scores"] = {
+        i["name"]: scores([f for f in findings if f["instance"] == i["name"]])
+        if readable(i)
+        else dict.fromkeys([*PILLARS, "Overall"], "n/a")
+        for i in instances
+    }
     model["apis"] = api_rows(instances, findings, out, (consumers or {}).get("data") or {})
     model["flow"] = flow_rows(model)
     model["visibility"] = visibility_rows(model)
@@ -90,6 +96,11 @@ def mod(instance: dict, key: str) -> dict:
     """Module data, or {} when the module was skipped or failed."""
     m = instance["modules"].get(key) or {}
     return m.get("data") or {} if m.get("status") == "ok" else {}
+
+
+def readable(instance: dict) -> bool:
+    """False when the inventory or configuration is missing: no findings then means unknown, not healthy."""
+    return all((instance["modules"].get(m) or {}).get("status") == "ok" for m in ("01-inventory", "02-config-export"))
 
 
 def scores(findings: list[dict]) -> dict:

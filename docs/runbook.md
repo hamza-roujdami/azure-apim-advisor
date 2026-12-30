@@ -1,12 +1,11 @@
-# Runbook: assess a customer's API Management instances
+# Runbook: assess your API Management instances
 
-## Before the session
+## Before you start
 
-- [ ] Agree who runs it: the customer's platform team in **Azure Cloud Shell** (recommended: data stays in their
-      tenant), or you with guest access.
+- [ ] Agree who runs it: your platform team (recommended), or an adviser with guest access.
 - [ ] The account has the roles in [access.md](access.md) (Reader is enough for most of the workbook).
 - [ ] You have the list of instances: name, environment (dev, test, uat, prod...), subscription ID, resource group.
-- [ ] Agree where the output goes: `out/` describes their configuration (never secret values). Treat it as confidential.
+- [ ] Agree where the output goes: `out/` describes your systems. Treat it as confidential, and review it before sharing.
 
 ## Run (Cloud Shell or any machine with Python 3.11+ and Azure CLI)
 
@@ -25,19 +24,19 @@ python -m assess run --config config/instances.yaml --out out
 
 Then download `out/apim-assessment.xlsx` (Cloud Shell: **Manage files > Download**).
 
-A run takes 2 to 5 minutes per instance. Everything it does is a read: ARM GET, Log Analytics queries, and
-(with the Foundry User role) reading Foundry agent definitions.
+A run usually takes a few minutes per instance. Keep the computer awake while it runs. Everything it does is a
+read: ARM GET, Log Analytics queries, and (with the Foundry User role) reading Foundry agent definitions.
 
-## Walk the customer through the workbook
+## Go through the workbook with your team
 
 1. **Coverage** first: anything `skipped` is unknown, not fine. Fix roles and re-run if needed.
 2. **Summary**: scores, high findings, quick wins.
 3. **End to end**: who calls each API and what is behind it. Go through the blind spots with the team first.
 4. **Consumers, APIs, Backends, Policies**: confirm with the team that the inventory is right. Unknown callers
    need a name.
-5. **Findings**: agree owners and status in the sheet; it becomes their backlog.
+5. **Findings**: agree owners and status in the sheet; it becomes your backlog.
 6. **v2 upgrade** (only for instances not on v2 yet, and optional): the matching v2 tier and why, what blocks or needs a workaround, the step-by-step approach.
-7. **Azure AI Gateway**: only if they run AI workloads.
+7. **Azure AI Gateway**: only if you run AI workloads.
 8. **Context**: fill in the questions together; answers can change the target.
 
 ## Options
@@ -56,8 +55,9 @@ A run takes 2 to 5 minutes per instance. Everything it does is a read: ARM GET, 
 | Symptom | Cause |
 | --- | --- |
 | `Azure CLI token request failed` | Run `az login` (or `az login --tenant <tenant-id>`). |
+| `WARNING: not assessed`, or a score of `n/a` | The instance could not be read. Check its name, subscription ID, resource group and your roles. |
 | A module shows `skipped` with HTTP 403 | Missing role, see [access.md](access.md). The rest of the workbook is still valid. |
 | `05-usage` skipped: no workspace | No diagnostic setting with resource-specific tables. Add `logAnalyticsWorkspaceId` to the instance. |
 | Usage tables empty | Diagnostic settings need **resource-specific** tables, and Azure Monitor logging enabled for APIs (finding OBS-004). |
-| Consumers sheet lists "Not checked" | No Reader on the subscription, or no Foundry User role on the Foundry account. |
+| Consumers sheet lists "Not checked", or End to end lists blind spots | No Reader on the subscription, or no Foundry User role on the Foundry account. |
 | `pip install` fails behind a proxy | Use the organisation's package index: `pip install -r requirements.txt --index-url <url>`. |

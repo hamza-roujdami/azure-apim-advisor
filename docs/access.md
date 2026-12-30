@@ -1,8 +1,10 @@
-# Access the customer grants
+# Access you need
 
-All roles are **read-only**. With these roles the tool *cannot* read secrets even by mistake:
-listing named-value secrets or subscription keys needs `listValue` / `listSecrets` actions that
-reader roles do not include.
+All roles are **read-only**. They can't list subscription keys or named values marked as secret: that needs
+`listSecrets` / `listValue` actions, which reader roles don't include.
+
+Reader can see secrets that were never protected, such as a key typed into a policy or a plain named value. The tool
+reports where it finds one, and hides the value when it recognises it.
 
 ## Minimum
 
@@ -33,8 +35,10 @@ host name; only variable names are written. Foundry connection credentials are n
 
 ## Who runs it
 
-- **The customer's platform team** in Azure Cloud Shell (recommended: data never leaves their tenant), or
-- **you**, as a guest user with the roles above.
+- **Your platform team**, in Azure Cloud Shell or on a managed computer (recommended), or
+- **an adviser**, as a guest user with the roles above.
+
+The output stays where the tool runs until someone downloads it.
 
 ## Status
 

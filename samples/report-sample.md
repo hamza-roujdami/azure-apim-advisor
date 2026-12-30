@@ -2,7 +2,7 @@
 
 > Community accelerator, not an official Microsoft tool. Validate findings against Microsoft Learn.
 
-Run: 2026-12-30T08:23:39Z · Instances: 2 · Findings: 64
+Run: 2026-12-30T08:33:49Z · Instances: 2 · Findings: 64
 
 Full detail is in **apim-assessment.xlsx**.
 

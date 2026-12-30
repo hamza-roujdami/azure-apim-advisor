@@ -403,3 +403,22 @@ def test_token_limit_advice_on_consumption():
     evidence = next(f["evidence"] for f in res["findings"] if f["ruleId"] == "AI-001")
     assert "Consumption tier does not support this policy" in evidence
     assert "OBS-002" not in {f["ruleId"] for f in res["findings"]}
+
+
+def test_unreadable_instance_is_not_reported_as_healthy(tmp_path, monkeypatch, capsys):
+    from assess.report.model import load
+
+    FakeAzure.data = all_fixtures()
+    monkeypatch.setattr(cli, "ReadOnlyAzure", FakeAzure)
+    typo = f"  - {{name: apim-typo, environment: prod, subscriptionId: {SUB}, resourceGroup: rg-x}}\n"
+    good = f"  - {{name: apim-contoso-dev, environment: dev, subscriptionId: {SUB}, resourceGroup: rg-dev}}\n"
+
+    def run(entries, name):
+        (tmp_path / "i.yaml").write_text("instances:\n" + entries)
+        return cli.main(["run", "--config", str(tmp_path / "i.yaml"), "--out", str(tmp_path / name)])
+
+    assert run(good + typo, "some") == 0
+    assert "not assessed: apim-typo" in capsys.readouterr().err
+    scores = load(tmp_path / "some")["scores"]
+    assert scores["apim-typo"]["Overall"] == "n/a" and scores["apim-contoso-dev"]["Overall"] != "n/a"
+    assert run(typo, "none") == 1

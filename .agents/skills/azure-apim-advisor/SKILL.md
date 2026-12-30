@@ -33,15 +33,14 @@ A run takes a few minutes per instance. Modules that cannot run are marked `skip
 ## 3. Check coverage before concluding
 
 Read `out/run.json` and the **Coverage** sheet (or each `out/<instance>/*.json` `status`). A skipped module means
-"unknown", not "no issue". Explain missing roles using `docs/access.md`.
+"unknown", not "no issue". A score of `n/a` means the instance could not be read. Explain missing roles using `docs/access.md`.
 
 ## 4. Explain the result
 
-The deliverable is `out/apim-assessment.xlsx`. Summarise it in three parts, using `out/findings.json` and
-`out/report.md` as sources:
+The deliverable is `out/apim-assessment.xlsx`. Use `out/findings.json` and `out/report.md` as sources.
 
 Start with the **End to end** sheet: who calls each API, what is behind it, and the blind spots. Say which matches
-are *likely* rather than confirmed.
+are *likely* rather than confirmed. Then cover:
 
 1. **Assess and harden**: scores per instance, high findings, quick wins, consumers that bypass the gateway or use keys.
 2. **v2 upgrade** (skip it for instances already on v2; optional for the others): matching v2 tier per instance and why, readiness, blockers and workarounds, network plan, waves per API, consumers to repoint.
