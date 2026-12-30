@@ -12,6 +12,8 @@ from openpyxl.styles import Font
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from assess import tiers
+from assess.modules.m01_inventory import admin_text
+from assess.modules.m06_security import certificates
 from assess.report.model import FAMILY_LABEL, UNKNOWN_CALLERS, mod, readable, sign_in
 from assess.report.sheet import DISCLAIMER, NAVY, W, intro, table
 
@@ -414,6 +416,16 @@ def _ai_workloads(wb, model):
     W(ws, [30, 28, 20, 32, 18, 18, 10, 10, 10, 10, 10, 10])
 
 
+def _known(value):
+    return "unknown" if value is None else value
+
+
+def _next_expiry(inventory: dict, config: dict) -> str:
+    dated = [c for c in certificates(inventory, config) if c["daysLeft"] is not None]
+    first = min(dated, key=lambda c: c["daysLeft"], default=None)
+    return f"{first['expires'][:10]} ({first['name']})" if first else "none found"
+
+
 def _instances(wb, model):
     """One column per instance, so differences are easy to see."""
     ws = wb.create_sheet("Instances")
@@ -428,13 +440,18 @@ def _instances(wb, model):
                 "Environment": i["environment"],
                 "Tier and units": f"{tiers.label(d.get('sku'))}, {d.get('capacity')} unit(s)" if d else "not read",
                 "Region": ", ".join([d.get("location", ""), *(d.get("additionalLocations") or [])]) if d else "",
-                "Availability zones": d.get("zones") or "none",
+                "Availability zones": d.get("zones") or "none listed",
+                "Autoscale": _known(d.get("autoscale")),
+                "Alert rules": _known(d.get("alertRules")),
                 "Virtual network": " ".join(x for x in (d.get("vnetType") or "", subnet) if x),
                 "Public access": d.get("publicNetworkAccess"),
                 "Private endpoints": d.get("privateEndpoints"),
                 "Managed identity": d.get("identity"),
                 "Custom domains": d.get("customDomains"),
                 "Legacy TLS enabled": d.get("legacyProtocols") or "none",
+                "Next certificate to expire": _next_expiry(d, cfg),
+                "Admin role assignments": admin_text(d["adminRoles"]) or "none" if d.get("adminRoles") is not None else "unknown",
+                "Direct management API": {True: "on", False: "off"}.get(d.get("directManagementApi"), "unknown"),
                 "Logs sent (diagnostic settings)": bool(d.get("diagnosticSettings")),
                 "Defender for APIs": d.get("defenderForApis"),
                 "APIs": c.get("apis"),

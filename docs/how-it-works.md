@@ -4,12 +4,12 @@
 
 | # | Module | What it looks at |
 | --- | --- | --- |
-| 01 | Inventory | SKU, units, regions, zones, network, identity, domains, TLS and ciphers, diagnostics |
-| 02 | Configuration | APIs, operations, products, subscriptions, backends, named values, policies; workload type per API |
+| 01 | Inventory | Tier, units, autoscale, regions, zones, network, identity, domains, TLS and ciphers, diagnostics, alert rules, admin roles (counts only), management API settings |
+| 02 | Configuration | APIs, operations, products, subscriptions, backends, named values, certificates, policies, at service level and in **workspaces**; workload type per API |
 | 03 | AI governance | Token limits, token metrics, content safety, caller and backend identity, failover, MCP checks |
 | 04 | Drift | Differences between environments (needs two or more instances) |
-| 05 | Usage | Requests, latency, errors, 429s, tokens per model and caller, capacity |
-| 06 | Security | Secrets storage, keys and subscriptions, exposure, portal sign-up, TLS |
+| 05 | Usage | Requests, latency, errors, 429s, tokens per model and caller, capacity, callers on old TLS versions |
+| 06 | Security and API posture | Secrets, keys and subscriptions, portal sign-up, certificate expiry. Per API: how callers sign in, plain HTTP, CORS, token checks, rate limits, timeouts, request validation, versions, and policies that skip broader scopes |
 | 07 | Target readiness | For instances not on v2 yet: matching v2 tier, v2 readiness per feature (ok, workaround, blocker), region availability, network plan, identity role assignments to re-create, Azure Advisor; Azure AI Gateway fit |
 | 08 | Consumers | Foundry connections and agents, Container Apps, callers in the logs and the Azure resource behind each client IP: who calls what, and how |
 | 09 | Backends | What is behind each API, configured or seen in the logs: Azure resource, sign-in, MCP tools and models |
@@ -17,6 +17,18 @@
 Rules live in `rules/*.yaml`, each with its Microsoft Learn source.
 
 A missing permission or data source skips that check and says why.
+
+An API is judged by its **least protected operation**. An API that asks for a key but sits in a product without
+subscriptions ("open product") counts as open, because callers don't need the key.
+
+## What it can't check
+
+These need tests, other tools or your team:
+
+- the security of the backend code, and whether each user sees only their own data
+- how much load the gateway and the backends can take, and whether your recovery plan works
+- alert rules based on service health or the activity log, and roles granted through custom role definitions
+- the settings of the developer portal beyond sign-up, and the content of external MCP servers
 
 ## How callers and backends are found
 
@@ -33,6 +45,9 @@ The Consumption tier can't send these logs.
 On 29 December 2026 with version 0.3.0, against three live **classic** instances in our lab: Dev (Developer), UAT (Basic)
 and Prod (Standard). Version 0.4.0 added the other tiers and is tested with fictional data.
 Version 0.5.0 made the workbook shorter, and was checked by rebuilding it from the data of the same live run.
+Version 0.6.0 added 22 checks and workspaces. They are tested with fictional data, and the API and policy checks also
+with the saved data of that run. **Not run live yet:** workspaces, alert rules, autoscale, admin roles, certificates,
+the direct management API setting and TLS versions in the logs.
 
 | What | Result |
 | --- | --- |
@@ -68,4 +83,6 @@ Fixing findings, changing gateways and running migrations are out of scope.
 
 - [Azure Well-Architected guidance for API Management](https://learn.microsoft.com/azure/well-architected/service-guides/azure-api-management)
 - [Feature comparison of API Management tiers](https://learn.microsoft.com/azure/api-management/api-management-features)
+- [OWASP API security top 10 in API Management](https://learn.microsoft.com/azure/api-management/mitigate-owasp-api-threats)
+- [Reliability in API Management](https://learn.microsoft.com/azure/reliability/reliability-api-management)
 - [AI gateway capabilities in API Management](https://learn.microsoft.com/azure/api-management/genai-gateway-capabilities)

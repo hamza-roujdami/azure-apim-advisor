@@ -75,3 +75,62 @@ def metering_basis(xml: str) -> str:
 
 def reads_response_body(xml: str) -> bool:
     return "context.Response.Body" in (xml or "")
+
+
+def strip_comments(xml: str) -> str:
+    """Commented-out policies do nothing, and the default template mentions <inbound> in a comment."""
+    return re.sub(r"<!--.*?-->", "", xml or "", flags=re.DOTALL)
+
+
+def section(xml: str, name: str = "inbound") -> str | None:
+    """Content of one policy section, or None when the policy does not have it."""
+    m = re.search(rf"<{name}\s*(?:/>|>(.*?)</{name}>)", xml or "", re.DOTALL)
+    return (m.group(1) or "") if m else None
+
+
+def inbound_chain(scopes: list[str]) -> str:
+    """Inbound policies that really run. `scopes` go from narrow to broad; without <base /> the broader ones are skipped."""
+    out = []
+    for xml in scopes:
+        part = section(xml)
+        if part is None:
+            continue
+        out.append(part)
+        if not has_element(part, "base"):
+            break
+    return "\n".join(out)
+
+
+def caller_check(xml: str) -> str:
+    """How inbound policies identify the caller ('' when they do not)."""
+    if has_element(xml, "validate-azure-ad-token") or has_element(xml, "validate-jwt"):
+        return "entra"
+    if has_element(xml, "validate-client-certificate") or "context.Request.Certificate" in xml:
+        return "clientCertificate"
+    if "AsBasic(" in xml or "BasicAuthCredentials" in xml:
+        return "basic"
+    if any(a.get("code") in ("401", "403") for a in element_attrs(xml, "set-status")) and has_element(xml, "return-response"):
+        return "custom"
+    if any(a.get("action") == "allow" for a in element_attrs(xml, "ip-filter")) or has_element(xml, "check-header"):
+        return "networkOnly"
+    return ""
+
+
+def cors_any_origin(xml: str) -> list[bool]:
+    """One entry per CORS policy that allows every website; True when it also allows credentials."""
+    return [
+        bool(re.search(r'allow-credentials\s*=\s*"true"', m.group(1)))
+        for m in re.finditer(r"<cors\b([^>]*)>(.*?)</cors>", xml or "", re.DOTALL)
+        if re.search(r"<origin>\s*\*\s*</origin>", m.group(2))
+    ]
+
+
+def weak_token_checks(xml: str) -> tuple[list[str], bool]:
+    """(settings that switch off a token check, whether some check accepts a token issued for any app)."""
+    off, any_app = [], False
+    for m in re.finditer(r"<(validate-jwt|validate-azure-ad-token)\b([^>]*?)(?:/>|>(.*?)</\1>)", xml or "", re.DOTALL):
+        for name in ("require-expiration-time", "require-signed-tokens"):
+            if re.search(rf'{name}\s*=\s*"false"', m.group(2)):
+                off.append(name)
+        any_app |= not any(has_element(m.group(3) or "", x) for x in ("audiences", "client-application-ids", "required-claims"))
+    return sorted(set(off)), any_app

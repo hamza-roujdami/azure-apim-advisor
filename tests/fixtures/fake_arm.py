@@ -140,7 +140,15 @@ def instance(name: str, rg: str, env: str) -> dict[str, dict]:
                     "name": "billing",
                     "properties": {"displayName": "Billing", "path": "billing", "serviceUrl": "https://{{claims-host}}/v1"},
                 },
-                {"name": "public-status", "properties": {"displayName": "Status", "path": "status", "subscriptionRequired": False}},
+                {
+                    "name": "public-status",
+                    "properties": {
+                        "displayName": "Status",
+                        "path": "status",
+                        "subscriptionRequired": False,
+                        "protocols": ["http", "https"] if dev else ["https"],
+                    },
+                },
             ]
             + ([] if dev else [{"name": "prod-only", "properties": {"displayName": "Prod only", "path": "p"}}])
         },
@@ -211,7 +219,55 @@ def instance(name: str, rg: str, env: str) -> dict[str, dict]:
             "value": [{"name": {"value": "Capacity"}, "timeseries": [{"data": [{"average": 40, "maximum": 85}]}]}]
         },
     }
+    d[f"{r}/tenant/access"] = {"properties": {"enabled": dev}}
+    d[f"{r}/providers/Microsoft.Authorization/roleAssignments"] = {
+        "value": [role("8e3af657-a8ff-443c-a75c-2fe8c4bcb635", "User" if n else "Group") for n in range(4 if dev else 1)]
+        + [role("acdd72a7-3385-48ef-bd42-f606fba81ae7", "User")]  # Reader: not an admin role
+    }
+    if not dev:
+        d.update(workspace(r))
     return d
+
+
+def role(definition: str, kind: str) -> dict:
+    return {
+        "properties": {
+            "roleDefinitionId": f"/subscriptions/{SUB}/providers/Microsoft.Authorization/roleDefinitions/{definition}",
+            "principalType": kind,
+            "principalId": "22222222-2222-2222-2222-222222222222",
+        }
+    }
+
+
+def workspace(r: str) -> dict[str, dict]:
+    """A workspace that reuses names from the service level, plus one that can't be read."""
+    w = f"{r}/workspaces/sales"
+    return {
+        f"{r}/workspaces": {"value": [{"name": "sales"}, {"name": "locked"}]},
+        f"{w}/policies/policy": _policy('<policies><inbound><base /><rate-limit calls="100" renewal-period="60" /></inbound></policies>'),
+        f"{w}/policyFragments": {"value": [{"name": "ai-guard"}]},
+        f"{w}/policyFragments/ai-guard": _policy(
+            '<fragment><validate-jwt header-name="Authorization"><audiences /></validate-jwt></fragment>'
+        ),
+        f"{w}/backends": {"value": [{"name": "partner-llm", "properties": {"url": "https://{{claims-host}}/v1"}}]},
+        f"{w}/namedValues": {
+            "value": [{"name": "claims-host", "properties": {"displayName": "claims-host", "value": "sales.contoso.example"}}]
+        },
+        f"{w}/apis": {
+            "value": [
+                {"name": "orders", "properties": {"displayName": "Sales orders", "path": "sales/orders", "subscriptionRequired": True}}
+            ]
+        },
+        f"{w}/apis/orders/policies/policy": _policy(
+            '<policies><inbound><base /><set-backend-service backend-id="partner-llm" />'
+            '<include-fragment fragment-id="ai-guard" /></inbound></policies>'
+        ),
+        f"{w}/products": {"value": [{"name": "starter", "properties": {"displayName": "Starter", "subscriptionRequired": True}}]},
+        f"{w}/products/starter/apiLinks": {"value": [{"name": "l", "properties": {"apiId": f"{w}/apis/orders"}}]},
+        f"{w}/subscriptions": {
+            "value": [{"name": "s1", "properties": {"displayName": "Sales app", "scope": f"{w}/apis", "state": "active", "ownerId": "x"}}]
+        },
+    }
 
 
 AID = f"/subscriptions/{SUB}/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/fdy-contoso"
@@ -222,7 +278,11 @@ PROJECT_ENDPOINT = "https://fdy-contoso.services.ai.azure.com/api/projects/proj"
 
 def consumers() -> dict[str, dict]:
     prod = "https://apim-contoso-prod.azure-api.net"
+    insights = f"/subscriptions/{SUB}/providers/Microsoft.Insights"
     return {
+        f"{insights}/metricAlerts": {"value": []},
+        f"{insights}/scheduledQueryRules": {"value": []},
+        f"{insights}/autoscaleSettings": {"value": []},
         f"/subscriptions/{SUB}/providers/Microsoft.CognitiveServices/accounts": {
             "value": [
                 {"id": AID, "name": "fdy-contoso", "kind": "AIServices", "properties": {"endpoints": {}}},
@@ -400,7 +460,10 @@ class FakeAzure:
                 {"ApiId": "public-status", "ApimSubscriptionId": "", "CallerIpAddress": "20.5.5.5", "requests": 6, "r4xx": 0},
                 {"ApiId": "billing", "ApimSubscriptionId": "team-a", "CallerIpAddress": "10.0.3.9", "requests": 7, "r4xx": 0},
                 {"ApiId": "orders", "ApimSubscriptionId": "team-a", "CallerIpAddress": "20.7.7.7", "requests": 3, "r4xx": 0},
+                {"ApiId": "[sales] orders", "ApimSubscriptionId": "s1", "CallerIpAddress": "1.2.3.5", "requests": 4, "r4xx": 0},
             ]
+        if "by ClientTlsVersion" in query:
+            return [{"ClientTlsVersion": "1.2", "requests": 90, "callers": 9}, {"ClientTlsVersion": "1.0", "requests": 10, "callers": 2}]
         if "where isempty(ApiId)" in query:
             return [{"requests": 30, "callers": 4}]
         if "by ApiId, BackendId, Host" in query:

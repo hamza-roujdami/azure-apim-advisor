@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 
 from assess import tiers
@@ -17,7 +18,12 @@ class Skip(Exception):
 
 def _queries(rid: str) -> dict[str, str]:
     r = rid.lower()
-    gw = f"ApiManagementGatewayLogs | where tolower(_ResourceId) == '{r}'"
+    # API names inside a workspace are written "[workspace] api", as in the configuration export.
+    gw = (
+        f"ApiManagementGatewayLogs | where tolower(_ResourceId) == '{r}'"
+        ' | extend WorkspaceName=column_ifexists("WorkspaceId", "")'
+        ' | extend ApiId=iff(isempty(ApiId) or isempty(WorkspaceName), ApiId, strcat("[", WorkspaceName, "] ", ApiId))'
+    )
     llm = f"ApiManagementGatewayLlmLog | where tolower(_ResourceId) == '{r}'"
     return {
         "totals": gw
@@ -53,6 +59,7 @@ def _queries(rid: str) -> dict[str, str]:
         + """ | project CorrelationId, ApiId) on CorrelationId
 | summarize calls=count() by ApiId, ModelName, DeploymentName | order by calls desc | take 500""",
         "noApi": gw + " | where isempty(ApiId) | summarize requests=count(), callers=dcount(CallerIpAddress)",
+        "tlsVersions": gw + " | summarize requests=count(), callers=dcount(CallerIpAddress) by ClientTlsVersion",
         "peakHour": gw + " | summarize requests=count() by hour=bin(TimeGenerated, 1h) | top 1 by requests",
         "tokensByModel": llm
         + """
@@ -144,6 +151,12 @@ def run(az: ReadOnlyAzure, inst, inventory: dict, window_days: int) -> dict:
     return {"data": data, "findings": _findings(inst, data, inventory.get("capacity") or 0)}
 
 
+def old_tls(version: str | None) -> bool:
+    """True for TLS 1.0 and 1.1, however the log writes them ("1.0", "TLS 1.1", "Tls11", "Tls")."""
+    v = (version or "").lower()
+    return v == "tls" or re.sub(r"\D", "", v) in ("1", "10", "11")
+
+
 def _findings(inst, d: dict, units: int = 0) -> list[dict]:
     f = []
     totals = (d["queries"].get("totals") or [{}])[0] if d["queries"].get("totals") else {}
@@ -155,6 +168,10 @@ def _findings(inst, d: dict, units: int = 0) -> list[dict]:
     if req:
         if (totals.get("e5xx") or 0) / req > 0.01:
             f.append(finding("USE-003", inst, f"{totals['e5xx']} of {req} requests ({100 * totals['e5xx'] / req:.1f}%) returned 5xx."))
+    old = [x for x in d["queries"].get("tlsVersions") or [] if old_tls(x.get("ClientTlsVersion"))]
+    if old:
+        calls, callers = sum(x.get("requests") or 0 for x in old), max(x.get("callers") or 0 for x in old)
+        f.append(finding("USE-004", inst, f"{calls} calls used TLS 1.0 or 1.1, from at least {callers} client address(es)."))
     cap = (d.get("metrics") or {}).get("Capacity")
     # Microsoft guidance: scale above 60-70% for a long period, or above 40% with a single unit.
     limit = 40 if units == 1 else 70

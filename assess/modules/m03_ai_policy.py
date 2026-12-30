@@ -4,17 +4,11 @@ from __future__ import annotations
 
 from assess import policy as pol
 from assess import tiers
-from assess.modules.m02_config import api_policy_xml
+from assess.modules.m02_config import api_policy_xml, caller_access
 from assess.rules import finding
 
 AI_FAMILIES = {"proxiedModelApi", "unifiedModelApi", "mcp", "a2a"}
 MODEL_FAMILIES = {"proxiedModelApi", "unifiedModelApi"}
-
-
-def caller_auth(api: dict, xml: str) -> str:
-    if pol.controls(xml)["entraValidation"]:
-        return "entra"
-    return "subscriptionKey" if api["subscriptionRequired"] else "anonymous"
 
 
 def backend_auth(api: dict, xml: str, backends: dict) -> str:
@@ -46,7 +40,7 @@ def run(inst, inventory: dict, config: dict) -> dict:
         xml = api_policy_xml(api, policies)
         ctl = pol.controls(xml)
         is_model = api["family"] in MODEL_FAMILIES
-        auth = caller_auth(api, xml)
+        auth = caller_access(api, config)["auth"]
         b_auth = backend_auth(api, xml, backends) if is_model else ""
         pool = any(backends.get(b, {}).get("type") == "Pool" for b in api.get("backends", []))
         breaker = any(backends.get(b, {}).get("circuitBreaker") for b in api.get("backends", []))

@@ -1,13 +1,17 @@
 import json
 import shutil
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from openpyxl import load_workbook
 
 from assess import cli
+from assess import policy as pol
 from assess.azure import ReadOnlyAzure
-from assess.modules.m02_config import provider_for
+from assess.modules import m06_security
+from assess.modules.m02_config import caller_access, provider_for
 from assess.policy import metering_basis
 from assess.redact import looks_like_secret, redact_url, redact_xml, summarize_credentials
 from tests.fixtures.fake_arm import SUB, FakeAzure, all_fixtures, instance, rid
@@ -267,7 +271,7 @@ def test_end_to_end_view(out):
     assert flow[("(none found)", "prod-only")]["status"] == "no calls seen"
     assert any(r["consumer"] == "direct-agent" and r["status"] == "bypasses the gateway" for r in m["flow"])
     v = next(x for x in m["visibility"] if x["instance"] == "apim-contoso-prod")
-    assert v["calls"] == 80 and v["appPercent"] == 60 and v["unknownPercent"] == 14
+    assert v["calls"] == 84 and v["appPercent"] == 57 and v["unknownPercent"] == 13
     gaps = " ".join(g for _, g, _ in m["blindSpots"])
     assert "30 calls from 4 address(es) matched no API" in gaps
     drift = (out / "_all" / "04-drift.json").read_text()
@@ -416,7 +420,7 @@ def test_v2_instance_is_not_told_to_move_to_v2(tmp_path, monkeypatch):
     )
     assert "Capacity" not in asked  # always 0 on v2
     assert "MemoryPercent_Gateway: 81" in found["USE-002"]["evidence"]
-    assert "Standard v2 tier" in found["REL-003"]["evidence"]
+    assert "REL-003" not in found and "lists no zones" in found["REL-002"]["evidence"]  # zones may be automatic
     assert not {r for r in found if r.startswith("RDY-") and not r.startswith("RDY-AIGW")}
     assert {a["wave"] for a in model["apis"]} <= {"already on v2", "confirm or retire"}
     assert cli.main(["report", "--out", str(tmp_path / "out"), "--move-options"]) == 0
@@ -483,3 +487,131 @@ def test_token_validation_on_a_rest_api_is_shown():
     config = {"status": "ok", "data": {"apis": [api, {**api, "id": "open", "subscriptionRequired": False}], "policies": policies}}
     rows = api_rows([{"name": "a", "environment": "dev", "modules": {"02-config-export": config}}], [])
     assert [r["callerAuth"] for r in rows] == ["token (Entra ID or JWT)", "none found"]
+
+
+def test_workspace_objects_are_read_and_kept_apart(out):
+    from assess.report.model import load
+
+    model = load(out)
+    apis = {a["api"]: a for a in model["apis"] if a["instance"] == "apim-contoso-prod"}
+    sales = apis["[sales] orders"]
+    assert sales["callerAuth"] == "token (Entra ID or JWT)"  # from the fragment of the workspace, not the service one
+    assert apis["orders"]["callerAuth"] == "subscription key"
+    assert [b["host"] for b in _backends(out) if b["api"] == "[sales] orders"] == ["sales.contoso.example"]
+    assert "REL-007" not in {f["ruleId"] for f in findings(out) if f["asset"] == "[sales] orders"}  # limited by the workspace policy
+    caller = next(r for r in model["flow"] if r["api"] == "[sales] orders")
+    assert caller["consumer"] == "subscription [sales] Sales app"
+    assert "SEC-005" not in {f["ruleId"] for f in findings(out) if f["asset"] == "[sales] s1"}  # one workspace, not all APIs
+    gaps = " ".join(g for _, g, _ in model["blindSpots"])
+    assert "Workspace(s) not readable: locked" in gaps
+
+
+def _access(api=None, products=(), **policies):
+    api = {"id": "a", "subscriptionRequired": False, "operations": [], "products": [p["id"] for p in products], **(api or {})}
+    named = {k.replace("__", ":").replace("_op_", "/"): f"<policies><inbound>{v}</inbound></policies>" for k, v in policies.items()}
+    return caller_access(api, {"policies": named, "products": list(products)})
+
+
+def test_other_ways_to_identify_callers_are_not_anonymous():
+    assert _access(api__a="<base />")["auth"] == "anonymous"
+    assert _access(api__a="<validate-client-certificate />")["auth"] == "clientCertificate"
+    assert _access(api__a='<choose><when condition="@(context.Request.Certificate == null)" /></choose>')["auth"] == "clientCertificate"
+    assert _access(api__a='<return-response><set-status code="401" /></return-response>')["auth"] == "custom"
+    assert _access(api__a='<ip-filter action="allow"><address>10.0.0.1</address></ip-filter>')["auth"] == "networkOnly"
+    assert _access(api__a='<ip-filter action="forbid"><address>10.0.0.1</address></ip-filter>')["auth"] == "anonymous"
+
+
+def test_an_api_is_as_protected_as_its_weakest_operation():
+    ops = {"operations": [{"name": "get", "method": "GET"}, {"name": "post", "method": "POST"}, {"name": "cors", "method": "OPTIONS"}]}
+    one = _access(ops, **{"op:a/get": "<base /><validate-jwt />"})
+    assert (one["auth"], one["openOperations"], one["operations"]) == ("anonymous", ["post"], 2)
+    assert _access(ops, **{"op:a/get": "<validate-jwt />", "op:a/post": "<validate-jwt />"})["auth"] == "entra"
+    # Without <base />, the token check of the broader scope does not run.
+    assert _access({}, **{"global": "<validate-jwt />", "api:a": "<set-header />"})["auth"] == "anonymous"
+    assert _access({}, **{"global": "<validate-jwt />", "api:a": "<base /><set-header />"})["auth"] == "entra"
+
+
+def test_open_product_makes_a_protected_api_anonymous():
+    needs_key = {"subscriptionRequired": True}
+    closed, opened = {"id": "p", "subscriptionRequired": True}, {"id": "p", "subscriptionRequired": False}
+    assert _access(needs_key, [closed])["auth"] == "subscriptionKey"
+    assert _access(needs_key, [opened]) == {"auth": "anonymous", "openProduct": "p", "openOperations": [], "operations": 0}
+    assert _access(needs_key, [opened], **{"product:p": "<base /><validate-jwt />"})["auth"] == "entra"
+
+
+def test_risky_policy_settings():
+    assert pol.cors_any_origin('<cors allow-credentials="true"><allowed-origins><origin>*</origin></allowed-origins></cors>') == [True]
+    assert pol.cors_any_origin("<cors><allowed-origins><origin>https://a.example</origin></allowed-origins></cors>") == []
+    weak = '<validate-jwt require-signed-tokens="false"><openid-config url="x" /></validate-jwt>'
+    assert pol.weak_token_checks(weak) == (["require-signed-tokens"], True)
+    assert pol.weak_token_checks("<validate-jwt><audiences><audience>a</audience></audiences></validate-jwt>") == ([], False)
+    assert not pol.has_element(pol.strip_comments("<inbound><!-- <rate-limit /> --><base /></inbound>"), "rate-limit")
+
+
+def _posture(policies, inventory=None, **config):
+    api = {"id": "a", "family": "rest", "subscriptionRequired": True, "operations": [], "products": [], "serviceUrl": "http://b.example"}
+    empty = dict.fromkeys(("namedValues", "policyRedactions", "backends", "subscriptions", "products"), [])
+    return m06_security.run(
+        SimpleNamespace(name="i", environment="prod"), inventory or {}, {**empty, "apis": [api], "policies": policies, **config}
+    )
+
+
+def test_policy_that_skips_its_parent_is_reported_only_when_it_loses_a_control():
+    def skipped(global_inbound):
+        policies = {"global": f"<inbound>{global_inbound}</inbound>", "api:a": "<inbound><set-header /></inbound>"}
+        return {f["ruleId"]: f["evidence"] for f in _posture(policies)["findings"]}
+
+    lost = skipped('<rate-limit calls="5" renewal-period="1" />')
+    assert "rate limit" in lost["SEC-031"] and "REL-007" in lost and "SEC-032" in lost
+    assert "SEC-031" not in skipped("<set-variable />")
+
+
+def test_certificates_close_to_expiry():
+    def on(days):
+        return (datetime.now(UTC) + timedelta(days=days, hours=1)).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")
+
+    hosts = [
+        {"hostName": "api.contoso.example", "certificateSource": "Custom", "expires": on(10)},
+        {"hostName": "vault.contoso.example", "certificateSource": "KeyVault", "expires": on(60)},  # renews: too early to report
+        {"hostName": "x.azure-api.net", "certificateSource": "BuiltIn", "expires": on(1)},
+    ]
+    client = [{"name": "partner", "expires": on(80), "keyVault": False}, {"name": "old", "expires": on(-3), "keyVault": True}]
+    result = _posture({}, {"hostnames": hosts}, certificates=client)["findings"]
+    due = {f["asset"]: f["severity"] for f in result if f["ruleId"] == "SEC-026"}
+    assert due == {"api.contoso.example": "high", "client certificate partner": "medium", "client certificate old": "high"}
+
+
+def test_administration_and_operations_checks(out):
+    dev, prod = rule_ids(out, "apim-contoso-dev"), rule_ids(out, "apim-contoso-prod")
+    assert {"SEC-021", "SEC-022", "SEC-023", "SEC-024", "SEC-025"} <= dev
+    assert {"SEC-021", "SEC-022", "SEC-023", "SEC-024"}.isdisjoint(prod)
+    assert {"OBS-006", "REL-005", "REL-006", "USE-004"} <= prod
+    inventory = (out / "apim-contoso-dev" / "01-inventory.json").read_text()
+    assert "22222222-2222-2222-2222-222222222222" not in inventory  # who holds a role is never kept
+
+
+def test_alert_rules_that_cover_the_instance():
+    from assess.modules.m01_inventory import _alerts
+
+    r, ws = rid("a", "rg"), "/subscriptions/s/workspaces/law"
+
+    def rule(scope, **more):
+        return {"properties": {"enabled": True, "scopes": [scope], **more}}
+
+    query = {"criteria": {"allOf": [{"query": "ApiManagementGatewayLogs | count"}]}}
+    assert _alerts([rule(r.upper())], [], r, set()) == 1
+    assert _alerts([rule(r.split("/providers")[0], targetResourceType="Microsoft.Compute/virtualMachines")], [], r, set()) == 0
+    assert _alerts([], [rule(ws, **query), rule(ws, criteria={"allOf": [{"query": "Perf"}]})], r, {ws}) == 1
+    assert _alerts(None, [], r, set()) is None  # not readable is not the same as none
+
+
+def test_unreadable_settings_are_blind_spots_not_findings(tmp_path, monkeypatch):
+    data = all_fixtures()
+    for key in [k for k in data if "Microsoft.Insights/metricAlerts" in k or "roleAssignments" in k or "autoscaleSettings" in k]:
+        del data[key]
+    FakeAzure.data = data
+    monkeypatch.setattr(cli, "ReadOnlyAzure", FakeAzure)
+    (tmp_path / "i.yaml").write_text(CONFIG)
+    assert cli.main(["run", "--config", str(tmp_path / "i.yaml"), "--out", str(tmp_path / "out")]) == 0
+    assert {"OBS-006", "REL-005", "SEC-023", "SEC-024"}.isdisjoint(rule_ids(tmp_path / "out", "apim-contoso-prod"))
+    assert "autoscale settings" in (tmp_path / "out" / "report.md").read_text()

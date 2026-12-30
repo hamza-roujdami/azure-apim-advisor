@@ -12,7 +12,8 @@ import re
 
 from assess import policy as pol
 from assess.estate import Estate, is_private
-from assess.modules.m02_config import api_policy_xml, host_of, provider_for
+from assess.modules.m02_config import api_policy_xml, caller_access, host_of, provider_for
+from assess.rules import finding
 
 HOST_KINDS = [
     (".azurewebsites.net", "App Service or Functions"),
@@ -201,6 +202,7 @@ def run(instances: list, inventories: dict, configs: dict, usages: dict, estate:
     gateways = {h: name for name, inv in inventories.items() for h in inv.get("gatewayHosts", [])}
     deployments: dict[str, list[str] | None] = {}
     out: list[dict] = []
+    findings: list[dict] = []
     for inst in instances:
         cfg = configs.get(inst.name)
         if not cfg:
@@ -230,6 +232,10 @@ def run(instances: list, inventories: dict, configs: dict, usages: dict, estate:
                 own = f"{calls} calls reached this API but none reached a backend: API Management answered them (policy, cache or error)"
                 first = next(r for r in rows if r["role"] == "Backend")
                 first["note"] = own if first["source"] == "Not found" else "; ".join(x for x in (first["note"], own) if x)
+            open_hosts = sorted({r["host"] for r in rows if r["role"] == "Backend" and r["host"] and not r["auth"]})
+            # API Management passes the caller's token on by default, so only APIs without one are reported.
+            if api["family"] == "rest" and open_hosts and caller_access(api, cfg)["auth"] not in ("entra", "basic", "custom"):
+                findings.append(finding("SEC-033", inst, f"No sign-in found for calls to {', '.join(open_hosts[:3])}.", api["id"]))
             for r in rows:
                 if r["source"] == "MCP tools from a REST API":
                     kind, label, res = "REST API on this gateway", "", {}
@@ -259,4 +265,4 @@ def run(instances: list, inventories: dict, configs: dict, usages: dict, estate:
                         "auth": r["auth"] or ("none found" if is_main and r["host"] else ""),
                     }
                 )
-    return {"data": {"backends": out, "notes": estate.notes}, "findings": []}
+    return {"data": {"backends": out, "notes": estate.notes}, "findings": findings}

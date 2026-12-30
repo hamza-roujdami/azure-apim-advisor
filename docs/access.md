@@ -10,7 +10,7 @@ reports where it finds one, and hides the value when it recognises it.
 
 | Role | Scope | Used for |
 | --- | --- | --- |
-| Reader | Each APIM resource group | Inventory, configuration, policies, metrics, diagnostic settings |
+| Reader | Each APIM resource group | Inventory, configuration, workspaces, policies, metrics, diagnostic settings, admin roles (counts only) |
 | Reader | The VNet resource group (if APIM is VNet-injected) | Subnet size and NSG |
 | Log Analytics Reader | Workspace that receives APIM logs | Usage (requests, latency, errors, tokens) |
 
@@ -21,7 +21,7 @@ group for the API Management reads; metrics then need `Monitoring Reader` on eac
 
 | Role | Scope | Adds |
 | --- | --- | --- |
-| Reader | Subscription | Defender for APIs, v2 and Azure AI Gateway region availability, Azure Advisor, role assignments of the gateway identity, consumer discovery (Foundry connections, Container Apps, and VMs, AKS, App Service, public IPs and VNets to name client IPs), backend names and model deployments |
+| Reader | Subscription | Alert rules, autoscale settings, Defender for APIs, v2 and Azure AI Gateway region availability, Azure Advisor, role assignments of the gateway identity, consumer discovery (Foundry connections, Container Apps, and VMs, AKS, App Service, public IPs and VNets to name client IPs), backend names and model deployments |
 | Foundry User (formerly Azure AI User) | Foundry accounts that host agents | Reads agent definitions to see which agents call the gateway, and which bypass it |
 
 Without them, those checks show `unknown` or appear in the Coverage sheet; the run continues.

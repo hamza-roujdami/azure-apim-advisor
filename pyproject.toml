@@ -1,6 +1,6 @@
 [project]
 name = "azure-apim-advisor"
-version = "0.5.1"
+version = "0.6.0"
 description = "Read-only assessment of Azure API Management instances on any tier (REST and AI workloads)."
 requires-python = ">=3.11"
 license = { file = "LICENSE" }

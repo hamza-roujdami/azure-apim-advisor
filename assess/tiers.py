@@ -16,8 +16,10 @@ LABELS = {
     "StandardV2": "Standard v2",
     "PremiumV2": "Premium v2",
 }
-# Only these can use availability zones.
-ZONE_TIERS = {"Premium", "PremiumV2"}
+# These can use availability zones. For Standard v2, Microsoft's pages disagree: the reliability guide lists it,
+# the feature table does not. So the tool never says that Standard v2 cannot.
+ZONE_TIERS = {"Premium", "PremiumV2", "StandardV2"}
+AUTOSCALE_TIERS = {"Basic", "BasicV2", "Standard", "StandardV2", "Premium", "PremiumV2"}
 
 # Azure Monitor metrics that show the load of the gateway. Consumption scales by itself and has none.
 CAPACITY_METRICS = {"classic": ["Capacity"], "v2": ["CpuPercent_Gateway", "MemoryPercent_Gateway"], "consumption": []}

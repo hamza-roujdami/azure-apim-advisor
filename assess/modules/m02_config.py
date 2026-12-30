@@ -82,20 +82,33 @@ def _tool(t: dict) -> dict:
     return {"name": t.get("name") or operation, "api": api.split(";")[0], "operation": operation}
 
 
-def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> dict:
-    rid = inst.resource_id
+def _collect(az: ReadOnlyAzure, rid: str, inst, workspace: str = "") -> dict:
+    """APIs, policies, backends and keys at service level, or inside one workspace.
+
+    Names inside a workspace become "[workspace] name", because they can repeat names used elsewhere.
+    """
     policies: dict[str, str] = {}
     redactions: list[dict] = []
+
+    def named(name: str) -> str:
+        return f"[{workspace}] {name}" if workspace else name
+
+    def qualify(text: str) -> str:
+        """Make references inside a workspace point to the renamed objects."""
+        if not workspace or not text:
+            return text
+        text = re.sub(r'\b((?:embeddings-)?backend-id|fragment-id)="([^"@{]+)"', lambda m: f'{m.group(1)}="{named(m.group(2))}"', text)
+        return re.sub(r"\{\{\s*([^{}]+?)\s*\}\}", lambda m: "{{" + named(m.group(1)) + "}}", text)
 
     def keep_policy(key: str, xml: str):
         if not xml:
             return
         clean, n = redact_xml(xml)
-        policies[key] = clean
+        policies[key] = qualify(pol.strip_comments(clean))
         if n:
             redactions.append({"scope": key, "literals": n})
 
-    keep_policy("global", _policy(az, rid))
+    keep_policy(f"workspace:{workspace}" if workspace else "global", _policy(az, rid))
 
     # Fragments
     fragments = {}
@@ -105,25 +118,26 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
             xml = (full.get("properties") or {}).get("value", "")
         except AccessError:
             xml = ""
-        fragments[fr["name"]] = xml
-        keep_policy(f"fragment:{fr['name']}", xml)
+        fragments[named(fr["name"])] = qualify(pol.strip_comments(xml))
+        keep_policy(f"fragment:{named(fr['name'])}", xml)
 
     # Backends
     backends = {}
     for b in _soft_list(az, f"{rid}/backends", APIM_PREVIEW) or _soft_list(az, f"{rid}/backends") or []:
         bp = b.get("properties", {})
         pool = (bp.get("pool") or {}).get("services") or []
-        backends[b["name"]] = {
-            "name": b["name"],
+        backends[named(b["name"])] = {
+            "name": named(b["name"]),
             "type": bp.get("type") or ("Pool" if pool else "Single"),
-            "url": redact_url(bp.get("url") or "")[0],
+            "url": qualify(redact_url(bp.get("url") or "")[0]),
             "urlCredential": bool(redact_url(bp.get("url") or "")[1]),
             "host": host_of(bp.get("url") or ""),
             "resourceId": bool(bp.get("resourceId")),
-            "poolMembers": [s.get("id", "").split("/")[-1] for s in pool],
+            "poolMembers": [named(s.get("id", "").split("/")[-1]) for s in pool],
             "circuitBreaker": bool((bp.get("circuitBreaker") or {}).get("rules")),
             "credentials": summarize_credentials(bp.get("credentials")),
-            "tlsValidation": (bp.get("tls") or {}).get("validateCertificateChain", True),
+            "tlsValidation": (bp.get("tls") or {}).get("validateCertificateChain", True)
+            and (bp.get("tls") or {}).get("validateCertificateName", True),
         }
 
     # Named values: metadata only. Values of non-secret entries are inspected in memory and dropped.
@@ -132,10 +146,10 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
     for nv in _soft_list(az, f"{rid}/namedValues") or []:
         p = nv.get("properties", {})
         if not p.get("secret"):
-            bare_values[p.get("displayName") or nv["name"]] = p.get("value") or ""
+            bare_values[named(p.get("displayName") or nv["name"])] = p.get("value") or ""
         named_values.append(
             {
-                "name": p.get("displayName") or nv["name"],
+                "name": named(p.get("displayName") or nv["name"]),
                 "systemManaged": (p.get("displayName") or nv["name"]).startswith("Logger-Credentials"),
                 "secret": bool(p.get("secret")),
                 "keyVault": bool((p.get("keyVault") or {}).get("secretIdentifier")),
@@ -156,13 +170,13 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
         p = a.get("properties", {})
         if p.get("isCurrent") is False:
             return None
-        api_id = a["name"]
-        found = [(f"api:{api_id}", _policy(az, f"{rid}/apis/{api_id}"))]
+        api_id, name = a["name"], named(a["name"])
+        found = [(f"api:{name}", _policy(az, f"{rid}/apis/{api_id}"))]
         ops = []
         for o in _soft_list(az, f"{rid}/apis/{api_id}/operations") or []:
             op = o.get("properties", {})
             ops.append({"name": o["name"], "method": op.get("method"), "urlTemplate": op.get("urlTemplate")})
-            found.append((f"op:{api_id}/{o['name']}", _policy(az, f"{rid}/apis/{api_id}/operations/{o['name']}")))
+            found.append((f"op:{name}/{o['name']}", _policy(az, f"{rid}/apis/{api_id}/operations/{o['name']}")))
         diags = []
         for d in _soft_list(az, f"{rid}/apis/{api_id}/diagnostics") or []:
             dp = d.get("properties", {})
@@ -177,17 +191,20 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
                 }
             )
         api = {
-            "id": api_id,
+            "id": name,
             "name": p.get("displayName") or api_id,
+            "workspace": workspace,
             "path": p.get("path", ""),
             "type": (p.get("type") or p.get("apiType") or "http").lower(),
-            "serviceUrl": redact_url(p.get("serviceUrl") or "")[0],
+            "serviceUrl": qualify(redact_url(p.get("serviceUrl") or "")[0]),
             "serviceUrlCredential": bool(redact_url(p.get("serviceUrl") or "")[1]),
             "subscriptionRequired": p.get("subscriptionRequired", True),
             "protocols": p.get("protocols") or [],
-            "mcpBackendId": (p.get("backendId") or "").split("/")[-1],
+            "version": p.get("apiVersion") or "",
+            "versioned": bool(p.get("apiVersionSetId")),
+            "mcpBackendId": named(p["backendId"].split("/")[-1]) if p.get("backendId") else "",
             "mcpTools": len(p.get("mcpTools") or []),
-            "tools": [_tool(t) for t in p.get("mcpTools") or []],
+            "tools": [{**t, "api": named(t["api"]) if t["api"] else ""} for t in map(_tool, p.get("mcpTools") or [])],
             "operations": ops,
             "diagnostics": diags,
         }
@@ -216,11 +233,15 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
     products = []
     for pr in _soft_list(az, f"{rid}/products") or []:
         pp = pr.get("properties", {})
-        keep_policy(f"product:{pr['name']}", _policy(az, f"{rid}/products/{pr['name']}"))
-        product_apis = [x["name"] for x in (_soft_list(az, f"{rid}/products/{pr['name']}/apis") or [])]
+        keep_policy(f"product:{named(pr['name'])}", _policy(az, f"{rid}/products/{pr['name']}"))
+        if workspace:  # products in a workspace link to their APIs
+            links = _soft_list(az, f"{rid}/products/{pr['name']}/apiLinks") or []
+            product_apis = [named((x.get("properties") or {}).get("apiId", "").split("/")[-1]) for x in links]
+        else:
+            product_apis = [x["name"] for x in (_soft_list(az, f"{rid}/products/{pr['name']}/apis") or [])]
         products.append(
             {
-                "id": pr["name"],
+                "id": named(pr["name"]),
                 "name": pp.get("displayName") or pr["name"],
                 "state": pp.get("state"),
                 "subscriptionRequired": pp.get("subscriptionRequired", True),
@@ -239,7 +260,9 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
         sp = s.get("properties", {})
         scope = sp.get("scope", "")
         trimmed = scope.rstrip("/").lower()
-        if trimmed.endswith("/apis") or trimmed.endswith(f"/service/{inst.name.lower()}"):
+        if workspace and trimmed.endswith((f"/workspaces/{workspace.lower()}", "/apis")):
+            level = "workspace"
+        elif trimmed.endswith("/apis") or trimmed.endswith(f"/service/{inst.name.lower()}"):
             level = "allApis"
         elif "/products/" in trimmed:
             level = "product"
@@ -249,16 +272,63 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
             level = "unknown"
         subscriptions.append(
             {
-                "id": s["name"],
-                "name": sp.get("displayName") or s["name"],
+                "id": named(s["name"]),
+                "logId": s["name"],
+                "name": named(sp.get("displayName") or s["name"]),
                 "scopeLevel": level,
-                "scopeTarget": scope.rstrip("/").split("/")[-1] if level in ("product", "api") else "",
+                "scopeTarget": named(scope.rstrip("/").split("/")[-1]) if level in ("product", "api") else "",
                 "state": sp.get("state"),
                 "hasOwner": bool(sp.get("ownerId")),
                 "allowTracing": bool(sp.get("allowTracing")),
-                "builtIn": s["name"] == "master",
+                "builtIn": s["name"] == "master" and not workspace,
             }
         )
+
+    # Client certificates: name and dates only.
+    certificates = []
+    for cert in _soft_list(az, f"{rid}/certificates") or []:
+        cp = cert.get("properties", {})
+        certificates.append(
+            {
+                "name": named(cert["name"]),
+                "expires": cp.get("expirationDate") or "",
+                "keyVault": bool((cp.get("keyVault") or {}).get("secretIdentifier")),
+            }
+        )
+
+    for a in apis:
+        a["products"] = api_products.get(a["id"], [])
+    return {
+        "apiVersionUsed": api_version_used,
+        "apis": apis,
+        "products": products,
+        "subscriptions": subscriptions,
+        "backends": backends,
+        "namedValues": named_values,
+        "certificates": certificates,
+        "fragments": fragments,
+        "policies": policies,
+        "policyRedactions": redactions,
+    }
+
+
+def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> dict:
+    rid = inst.resource_id
+    found = _collect(az, rid, inst)
+    workspaces, unread = [], []
+    for w in _soft_list(az, f"{rid}/workspaces") or []:
+        workspaces.append(w["name"])
+        try:
+            part = _collect(az, f"{rid}/workspaces/{w['name']}", inst, w["name"])
+        except AccessError:
+            unread.append(w["name"])
+            continue
+        for key, value in part.items():
+            if isinstance(value, list):
+                found[key] += value
+            elif isinstance(value, dict):
+                found[key].update(value)
+    apis, backends, fragments, policies = found["apis"], found["backends"], found["fragments"], found["policies"]
 
     # Loggers and service-level diagnostics
     loggers = [{"name": l["name"], "type": (l.get("properties") or {}).get("loggerType")} for l in _soft_list(az, f"{rid}/loggers") or []]
@@ -275,7 +345,6 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
 
     gateways = [g["name"] for g in (_soft_list(az, f"{rid}/gateways") or []) if g["name"] != "managed"]
     gateway_apis = {gw: [x["name"] for x in (_soft_list(az, f"{rid}/gateways/{gw}/apis") or [])] for gw in gateways}
-    workspaces = [w["name"] for w in (_soft_list(az, f"{rid}/workspaces") or [])]
     try:
         signup = bool((az.get(f"{rid}/portalsettings/signup", APIM_API).get("properties") or {}).get("enabled"))
     except AccessError:
@@ -288,32 +357,26 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
             if a.get("backend-id"):
                 content_safety_backends.add(a["backend-id"])
     for a in apis:
-        a["products"] = api_products.get(a["id"], [])
         a.update(classify(a, policies, fragments, backends, content_safety_backends, extra_hosts))
 
     data = {
-        "apiVersionUsed": api_version_used,
-        "apis": apis,
-        "products": products,
-        "subscriptions": subscriptions,
+        **found,
         "backends": list(backends.values()),
-        "namedValues": named_values,
         "fragments": list(fragments.keys()),
         "loggers": loggers,
         "serviceDiagnostics": service_diags,
         "selfHostedGateways": gateways,
         "selfHostedGatewayApis": gateway_apis,
         "workspaces": workspaces,
+        "workspacesNotRead": unread,
         "developerPortalSignup": signup,
-        "policies": policies,
-        "policyRedactions": redactions,
         "counts": {
             "apis": len(apis),
             "operations": sum(len(a["operations"]) for a in apis),
-            "products": len(products),
-            "subscriptions": len(subscriptions),
+            "products": len(found["products"]),
+            "subscriptions": len(found["subscriptions"]),
             "backends": len(backends),
-            "namedValues": len(named_values),
+            "namedValues": len(found["namedValues"]),
             "fragments": len(fragments),
             "policies": len(policies),
         },
@@ -322,13 +385,58 @@ def run(az: ReadOnlyAzure, inst, extra_hosts: dict[str, str] | None = None) -> d
 
 
 def api_policy_xml(api: dict, policies: dict[str, str], fragments: dict[str, str] | None = None, include_global=True) -> str:
-    """Effective policy text for an API: global + products + API + operations, fragments inlined."""
+    """Effective policy text for an API: global + workspace + products + API + operations, fragments inlined."""
     frags = fragments if fragments is not None else {k.split(":", 1)[1]: v for k, v in policies.items() if k.startswith("fragment:")}
     parts = [policies.get("global", "")] if include_global else []
+    if include_global and api.get("workspace"):
+        parts.append(policies.get(f"workspace:{api['workspace']}", ""))
     parts += [policies.get(f"product:{p}", "") for p in api.get("products", [])]
     parts.append(policies.get(f"api:{api['id']}", ""))
     parts += [policies.get(f"op:{api['id']}/{o['name']}", "") for o in api.get("operations", [])]
     return pol.resolve_fragments("\n".join(x for x in parts if x), frags)
+
+
+def inbound_policies(api: dict, policies: dict[str, str], products: list[str], operation: str = "") -> str:
+    """Inbound policies that run for one operation, for calls made through one of `products`."""
+    frags = {k.split(":", 1)[1]: v for k, v in policies.items() if k.startswith("fragment:")}
+    chains = [
+        pol.inbound_chain(
+            [
+                policies.get(f"op:{api['id']}/{operation}", "") if operation else "",
+                policies.get(f"api:{api['id']}", ""),
+                policies.get(f"product:{product}", ""),
+                policies.get(f"workspace:{api['workspace']}", "") if api.get("workspace") else "",
+                policies.get("global", ""),
+            ]
+        )
+        for product in products or [""]
+    ]
+    return pol.resolve_fragments("\n".join(chains), frags)
+
+
+def caller_access(api: dict, config: dict) -> dict:
+    """How callers must identify themselves, judged by the least protected operation.
+
+    A product that needs no subscription ("open product") makes its APIs callable without a key,
+    even when the API itself asks for one.
+    """
+    policies = config.get("policies") or {}
+    open_products = {p["id"] for p in config.get("products") or [] if not p["subscriptionRequired"] and p.get("state") != "notPublished"}
+    through = [p for p in api.get("products") or [] if p in open_products]
+    key_needed = api["subscriptionRequired"] and not through
+    products = (api.get("products") or []) if key_needed else through
+    # OPTIONS is the browser's CORS question: it never carries credentials.
+    operations = [o["name"] for o in api.get("operations") or [] if (o.get("method") or "").upper() != "OPTIONS"] or [""]
+    checks = {o: pol.caller_check(inbound_policies(api, policies, products, o)) for o in operations}
+    weakest = min(checks.values(), key=lambda c: ("", "networkOnly").index(c) if c in ("", "networkOnly") else 2)
+    if key_needed and weakest in ("", "networkOnly"):
+        weakest = "subscriptionKey"
+    return {
+        "auth": weakest or "anonymous",
+        "openProduct": through[0] if through and api["subscriptionRequired"] else "",
+        "openOperations": [] if key_needed else [o for o, c in checks.items() if not c and o],
+        "operations": len([o for o in operations if o]),
+    }
 
 
 def classify(api: dict, policies, fragments, backends: dict, content_safety_backends: set, extra_hosts=None) -> dict:

@@ -95,7 +95,9 @@ More options and troubleshooting: [docs/runbook.md](docs/runbook.md).
 - **You need gateway logs in Log Analytics** to see real callers and traffic. Without them, you see the configuration only.
   The Consumption tier can't send these logs.
 - **Some callers are marked *likely*.** Apps on App Service, Functions and AKS can share IP addresses. Confirm them with their owners.
-- **Tested live** on Developer, Basic and Standard. Premium, the v2 tiers and Consumption are tested with fictional data only.
+- **Tested live** on Developer, Basic and Standard. Premium, the v2 tiers, Consumption and workspaces are tested with fictional
+  data only.
+- **It reads settings and logs, not code.** It doesn't test your backends, your load limits or your recovery plan.
 
 More in [docs/how-it-works.md](docs/how-it-works.md).
 
@@ -116,7 +118,7 @@ Your assistant sends what it reads to its AI service. Use one that your organiza
 | --- | --- |
 | [Access](docs/access.md) | The roles you need, and what each one adds |
 | [Runbook](docs/runbook.md) | Running it, going through the results, options and troubleshooting |
-| [How it works](docs/how-it-works.md) | What each module checks, how callers and backends are found, and how it was tested |
+| [How it works](docs/how-it-works.md) | What each module checks and can't check, how callers and backends are found, and how it was tested |
 | [If you consider a move](docs/moving.md) | v2 tiers and Azure AI Gateway |
 | [Test lab](lab/README.md) | Deploy a sample environment. It creates Azure resources and costs money |
 

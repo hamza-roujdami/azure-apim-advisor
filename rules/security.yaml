@@ -107,7 +107,7 @@
   title: Production gateway exposed to the internet
   severity: low
   quickWin: false
-  recommendation: Confirm public exposure is intended; otherwise use VNet injection (internal mode) or private endpoints, with a WAF in front for public APIs.
+  recommendation: Confirm that public access is intended. Otherwise use internal VNet mode, or a private endpoint with public network access turned off. For public APIs, put a web application firewall in front.
   learnUrl: https://learn.microsoft.com/azure/api-management/virtual-network-concepts
 
 - id: SEC-015
@@ -162,10 +162,10 @@
 
 - id: REL-002
   area: Reliability
-  title: Production instance without availability zones
-  severity: medium
+  title: Zone redundancy not confirmed
+  severity: low
   quickWin: false
-  recommendation: Enable zone redundancy where the region supports it.
+  recommendation: Check the zones of the instance in the Azure portal. Use at least two units, so that they can run in different zones.
   learnUrl: https://learn.microsoft.com/azure/reliability/reliability-api-management
 
 - id: REL-003
@@ -173,7 +173,7 @@
   title: Production tier without zones or multi-region
   severity: medium
   quickWin: false
-  recommendation: Only Premium and Premium v2 support availability zones, and only Premium supports multiple regions. Consider one of them if production needs that resilience.
+  recommendation: This tier runs in a single datacenter. Consider Premium or Premium v2 for availability zones, or Premium for multiple regions, if production needs that resilience.
   learnUrl: https://learn.microsoft.com/azure/api-management/api-management-features
 
 - id: REL-004
@@ -255,3 +255,192 @@
   quickWin: false
   recommendation: Manage configuration as code (for example with APIOps) and promote the same artifacts through each environment.
   learnUrl: https://learn.microsoft.com/azure/api-management/devops-api-development-templates
+
+# API access, administration, certificates and resilience.
+
+- id: SEC-020
+  area: Security
+  title: API protected only by an IP address or header check
+  severity: medium
+  quickWin: false
+  recommendation: 'Also ask for a subscription key or a token. An IP address or a header shows where a call comes from, not who makes it.'
+  learnUrl: https://learn.microsoft.com/azure/api-management/authentication-authorization-overview
+
+- id: SEC-021
+  area: Security
+  title: API accepts unencrypted HTTP
+  severity: high
+  quickWin: true
+  recommendation: 'Turn off HTTP and WS on the API and keep HTTPS or WSS only, after checking that no caller still uses them.'
+  fix: 'In the API settings, set URL scheme to HTTPS.'
+  learnUrl: https://learn.microsoft.com/azure/api-management/policy-reference
+
+- id: SEC-022
+  area: Security
+  title: Direct management API is on
+  severity: medium
+  quickWin: true
+  recommendation: 'Turn it off and use Azure Resource Manager instead. Microsoft has deprecated this API.'
+  fix: 'Management API > set Enable Management REST API to No.'
+  learnUrl: https://learn.microsoft.com/azure/api-management/breaking-changes/direct-management-api-retirement-march-2025
+
+- id: SEC-023
+  area: Security
+  title: More than three owners can change the gateway
+  severity: medium
+  quickWin: false
+  recommendation: 'Keep at most three owners. Give the others a role that fits their job, such as API Management Service Contributor, on this instance only.'
+  learnUrl: https://learn.microsoft.com/azure/role-based-access-control/best-practices
+
+- id: SEC-024
+  area: Security
+  title: Admin roles given to individual users
+  severity: low
+  quickWin: false
+  recommendation: 'Assign roles to Microsoft Entra groups instead of users, and use Privileged Identity Management for temporary admin access.'
+  learnUrl: https://learn.microsoft.com/azure/role-based-access-control/best-practices
+
+- id: SEC-025
+  area: Security
+  title: Minimum management API version not set
+  severity: low
+  quickWin: true
+  recommendation: 'Set the minimum API version to 2021-08-01 or later, after checking that your deployment tools use a newer version.'
+  fix: 'Management API > Management API settings > Enforce minimum API version.'
+  learnUrl: https://learn.microsoft.com/azure/api-management/breaking-changes/api-version-retirement-sep-2023
+
+- id: SEC-026
+  area: Reliability
+  title: Certificate expired or close to expiry
+  severity: high
+  quickWin: true
+  recommendation: 'Renew the certificate now. To avoid this next time, keep it in Key Vault with automatic renewal and reference it from API Management.'
+  learnUrl: https://learn.microsoft.com/azure/api-management/configure-custom-domain
+
+- id: SEC-027
+  area: Reliability
+  title: Certificate uploaded instead of referenced from Key Vault
+  severity: low
+  quickWin: false
+  recommendation: 'Keep the certificate in Key Vault and reference it without a version, so that renewals reach API Management automatically.'
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-mutual-certificates
+
+- id: SEC-028
+  area: Security
+  title: CORS allows every website
+  severity: medium
+  quickWin: true
+  recommendation: 'List the websites that may call the API from a browser instead of using *.'
+  fix: '<cors allow-credentials="false"><allowed-origins><origin>https://portal.contoso.com</origin></allowed-origins></cors>'
+  learnUrl: https://learn.microsoft.com/azure/api-management/cors-policy
+
+- id: SEC-029
+  area: Security
+  title: Token check weakened
+  severity: high
+  quickWin: true
+  recommendation: 'Remove these settings, or set them to true, so that unsigned tokens or tokens without an expiry date are refused.'
+  fix: '<validate-jwt header-name="Authorization" require-expiration-time="true" require-signed-tokens="true">...</validate-jwt>'
+  learnUrl: https://learn.microsoft.com/azure/api-management/validate-jwt-policy
+
+- id: SEC-030
+  area: Security
+  title: Token check accepts tokens issued for other apps
+  severity: medium
+  quickWin: true
+  recommendation: 'Add the audiences or client application IDs you expect. Without them, a valid token issued for another app can be accepted.'
+  fix: '<audiences><audience>api://{{api-app-id}}</audience></audiences>'
+  learnUrl: https://learn.microsoft.com/azure/api-management/validate-azure-ad-token-policy
+
+- id: SEC-031
+  area: Security
+  title: Policy skips the controls of broader scopes
+  severity: medium
+  quickWin: true
+  recommendation: 'Add <base /> at the start of the inbound section, unless skipping these controls is intended.'
+  fix: '<inbound><base /> ... </inbound>'
+  learnUrl: https://learn.microsoft.com/azure/api-management/set-edit-policies
+
+- id: SEC-032
+  area: Security
+  title: Gateway calls the backend over plain HTTP
+  severity: medium
+  quickWin: false
+  recommendation: 'Use HTTPS between API Management and the backend.'
+  learnUrl: https://learn.microsoft.com/azure/api-management/policy-reference
+
+- id: SEC-033
+  area: Security
+  title: No sign-in found from the gateway to the backend
+  severity: low
+  quickWin: false
+  recommendation: 'Make the backend accept only calls from the gateway: managed identity, a client certificate or a private network. Confirm it with the backend owner.'
+  fix: '<authentication-managed-identity resource="api://{{backend-app-id}}" />'
+  learnUrl: https://learn.microsoft.com/azure/api-management/policy-reference
+
+- id: SEC-034
+  area: Security
+  title: REST API does not validate requests
+  severity: info
+  quickWin: false
+  recommendation: 'For APIs that receive data from outside, consider checking request size, content and parameters at the gateway.'
+  fix: '<validate-content unspecified-content-type-action="prevent" max-size="102400" size-exceeded-action="prevent" />'
+  learnUrl: https://learn.microsoft.com/azure/api-management/validate-content-policy
+
+- id: REL-005
+  area: Reliability
+  title: No autoscale in production
+  severity: low
+  quickWin: false
+  recommendation: 'Add an autoscale rule on the capacity metric, or confirm that the fixed number of units covers your peaks.'
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-autoscale
+
+- id: REL-006
+  area: Reliability
+  title: Production runs on a single unit
+  severity: medium
+  quickWin: false
+  recommendation: 'Use at least two units, so that one failing unit or zone does not stop the gateway.'
+  learnUrl: https://learn.microsoft.com/azure/reliability/reliability-api-management
+
+- id: REL-007
+  area: Reliability
+  title: REST API has no rate limit
+  severity: medium
+  quickWin: true
+  recommendation: 'Add a rate limit per caller, so that one caller cannot overload the backend. Start with a limit well above normal use.'
+  fix: '<rate-limit-by-key calls="300" renewal-period="60" counter-key="@(context.Subscription?.Id ?? context.Request.IpAddress)" />'
+  learnUrl: https://learn.microsoft.com/azure/api-management/rate-limit-by-key-policy
+
+- id: REL-008
+  area: Reliability
+  title: No timeout, retry or circuit breaker for the backend
+  severity: low
+  quickWin: false
+  recommendation: 'Set a timeout that fits the backend. Add a circuit breaker for critical APIs, and retry only calls that are safe to repeat.'
+  fix: '<forward-request timeout="30" />'
+  learnUrl: https://learn.microsoft.com/azure/api-management/forward-request-policy
+
+- id: REL-009
+  area: Reliability
+  title: API has no version
+  severity: info
+  quickWin: false
+  recommendation: 'Put APIs with several consumers in a version set, so that a breaking change does not stop existing callers.'
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-versions
+
+- id: OBS-006
+  area: Observability
+  title: No alerts in production
+  severity: medium
+  quickWin: true
+  recommendation: 'Create Azure Monitor alerts at least for capacity, failed requests and latency, with an action group your team reads.'
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-use-azure-monitor
+
+- id: USE-004
+  area: Usage
+  title: Callers still use TLS 1.0 or 1.1
+  severity: medium
+  quickWin: false
+  recommendation: 'Ask these callers to move to TLS 1.2 or later before you turn the old versions off. Microsoft has retired TLS 1.0 and 1.1.'
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-manage-protocols-ciphers

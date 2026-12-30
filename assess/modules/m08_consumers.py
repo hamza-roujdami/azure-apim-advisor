@@ -269,7 +269,7 @@ def run(az: ReadOnlyAzure, instances: list, inventories: dict, configs: dict, us
     by_inst = {i.name: i for i in instances}
     traffic: list[dict] = []
     for name, u in usages.items():
-        subs_meta = {s["id"]: s for s in (configs.get(name) or {}).get("subscriptions", [])}
+        subs_meta = {s.get("logId") or s["id"]: s for s in reversed((configs.get(name) or {}).get("subscriptions", []))}
         for r in (u.get("queries") or {}).get("callers", []):
             sid = r.get("ApimSubscriptionId") or ""
             ip = r.get("CallerIpAddress") or ""

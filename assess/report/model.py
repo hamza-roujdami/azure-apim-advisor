@@ -9,8 +9,7 @@ import json
 from pathlib import Path
 
 from assess import tiers
-from assess.modules.m02_config import api_policy_xml
-from assess.modules.m03_ai_policy import caller_auth
+from assess.modules.m02_config import caller_access
 from assess.modules.m05_usage import MAX_ROWS
 from assess.rules import SEVERITY_ORDER
 
@@ -30,6 +29,10 @@ SIGN_IN = {
     "entra": "token (Entra ID or JWT)",
     "subscriptionKey": "subscription key",
     "anonymous": "none found",
+    "clientCertificate": "client certificate",
+    "basic": "user name and password",
+    "custom": "custom check in a policy",
+    "networkOnly": "IP address or header only",
     "managedIdentity": "managed identity",
     "literalKey": "key written in the backend",
     "policyHeader": "key set in a policy",
@@ -381,14 +384,25 @@ def blind_spots(model: dict) -> list[tuple[str, str, str]]:
                     "Usually wrong URLs or internet scanning. If you don't expect them, consider a web application firewall in front.",
                 )
             )
-        if cfg.get("workspaces"):
+        if cfg.get("workspacesNotRead"):
             out.append(
                 (
                     name,
-                    f"APIs inside {len(cfg['workspaces'])} API Management workspace(s) are not read.",
-                    "Review these with the workspace owners.",
+                    f"Workspace(s) not readable: {_some(cfg['workspacesNotRead'])}.",
+                    "Grant Reader on the instance, then run again.",
                 )
             )
+        if len(cfg.get("workspaces") or []) > len(cfg.get("workspacesNotRead") or []):
+            out.append(
+                (
+                    name,
+                    "Workspaces are included, but calls through a separate workspace gateway may be missing from these logs.",
+                    "Ask the workspace owners where that gateway sends its logs.",
+                )
+            )
+        not_read = mod(i, "01-inventory").get("notRead") or []
+        if not_read:
+            out.append((name, f"Not readable: {_some(not_read)}.", "Grant Reader on the subscription (docs/access.md), then run again."))
         if cfg.get("selfHostedGateways"):
             out.append(
                 (
@@ -528,7 +542,7 @@ def api_rows(instances: list[dict], findings: list[dict], out_dir: Path | None =
                     "operations": len(a.get("operations", [])),
                     "products": ", ".join(a.get("products") or []),
                     "subscriptionRequired": a["subscriptionRequired"],
-                    "callerAuth": sign_in(r.get("callerAuth") or caller_auth(a, api_policy_xml(a, cfg["policies"]))),
+                    "callerAuth": sign_in(r.get("callerAuth") or caller_access(a, cfg)["auth"]),
                     "backendAuth": sign_in(r.get("backendAuth", "")),
                     "requests": seen.get("requests", 0 if logged else None),
                     "errors5xx": seen.get("e5xx"),
