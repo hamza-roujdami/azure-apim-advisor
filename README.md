@@ -191,25 +191,6 @@ You can deploy the same lab in your own subscription: see [`lab/`](lab/README.md
 - [ ] Re-run tracking: carry owner and status forward between runs
 - [ ] Cost comparison per target from public Azure retail prices
 
-## Where AI helps, and where it doesn't
-
-| Step | Done by | Why |
-| --- | --- | --- |
-| Collect the facts | Code | Facts must be complete and repeatable, never guessed |
-| Check against known rules | Code | The same setup must give the same findings, each with evidence |
-| Understand the design, set priorities, explain | **AI, reviewed by a person** | Needs context: how findings combine, what matters most here, which options exist |
-
-**Today:** a coding assistant with the included skill explains the workbook, answers questions and drafts fixes for you to review.
-
-**Planned:** a design review that reads the assessment and your answers in the Context sheet, compares them with the
-[Azure Well-Architected guidance for API Management](https://learn.microsoft.com/azure/well-architected/service-guides/azure-api-management),
-and proposes a prioritized plan. Every recommendation must point to evidence in the assessment and to a Microsoft
-Learn page. Anything it cannot back up becomes a question for your team.
-
-> [!WARNING]
-> The output holds no secret values that the tool recognises, but it does describe your systems: API names, hosts, IP addresses
-> and callers. Use only an AI service that your organization has approved for this data.
-
 ## Out of scope
 
 Fixing findings, changing or deploying gateways, and running migrations.
