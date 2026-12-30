@@ -9,7 +9,7 @@ from assess.azure import ReadOnlyAzure
 from assess.modules.m02_config import provider_for
 from assess.policy import metering_basis
 from assess.redact import looks_like_secret, redact_url, redact_xml, summarize_credentials
-from tests.fixtures.fake_arm import FakeAzure, all_fixtures
+from tests.fixtures.fake_arm import SUB, FakeAzure, all_fixtures, instance, rid
 
 CONFIG = """
 instances:
@@ -126,7 +126,7 @@ def test_targets(out):
     from assess.report.model import load
 
     apis = {(a["instance"], a["api"]): a for a in load(out)["apis"]}
-    assert apis[("apim-contoso-dev", "orders")]["wave"] == "stay on classic"  # deployed to the self-hosted gateway
+    assert apis[("apim-contoso-dev", "orders")]["wave"] == "stay on current tier"  # deployed to the self-hosted gateway
     assert apis[("apim-contoso-dev", "public-status")]["v2Verdict"] != "blocker"
     chat = apis[("apim-contoso-prod", "chat")]["aigw"]
     assert chat["verdict"] == "not offered in region"  # fixture region is not in the AI Gateway list
@@ -233,7 +233,7 @@ def test_summary_columns_line_up(out):
     head = [c.value for c in ws[6]]
     prod = next(row for row in ws.iter_rows(min_row=7, values_only=True) if row[0] == "apim-contoso-prod")
     row = dict(zip(head, prod, strict=True))
-    assert row["Recommended v2 tier"] == "Premium v2" and row["AI Gateway in region"] in ("yes", "no")
+    assert row["v2 option"] == "Premium v2" and row["AI Gateway in region"] in ("yes", "no")
 
 
 def test_estate_lookup_failure_does_not_stop_the_run(tmp_path, monkeypatch):
@@ -321,3 +321,85 @@ def test_reads_are_retried_after_network_problems(monkeypatch):
     outcomes[:] = [TimeoutError()] * 5
     with pytest.raises(ConnectionError, match="after 5 attempts"):
         ReadOnlyAzure().get("/subscriptions/x", "2024-01-01")
+
+
+def _run_tier(tmp_path, monkeypatch, sku, capacity=1, load=None):
+    """Full run on one production instance of the given tier. Returns (findings, model, metric names asked for)."""
+    from assess.report.model import load as load_model
+
+    name, r = "apim-contoso-other", rid("apim-contoso-other", "rg-other")
+    data = {**instance(name, "rg-other", "prod"), **all_fixtures()}
+    data[r] = {**data[r], "sku": {"name": sku, "capacity": capacity}, "zones": []}
+    data[r]["properties"] = {
+        **data[r]["properties"],
+        "virtualNetworkType": "None",
+        "additionalLocations": [],
+        "developerPortalStatus": "Enabled",
+    }
+    if sku == "Consumption":
+        for key in [k for k in data if k.startswith((f"{r}/gateways", f"{r}/portalsettings", f"{r}/tenant"))]:
+            del data[key]  # not offered in this tier
+        data[f"{r}/providers/Microsoft.Insights/diagnosticSettings"] = {"value": []}
+        data[f"{r}/diagnostics"] = {"value": []}
+    asked = []
+
+    class Tier(FakeAzure):
+        def get(self, path, api_version, params=None):
+            if path.endswith("/Microsoft.Insights/metrics"):
+                asked.append(params["metricnames"])
+                value = (load or {}).get(params["metricnames"], 0)
+                return {"value": [{"timeseries": [{"data": [{"average": 5}, {"average": value, "maximum": 99}]}]}]}
+            return super().get(path, api_version, params)
+
+    FakeAzure.data = data
+    monkeypatch.setattr(cli, "ReadOnlyAzure", Tier)
+    config = tmp_path / "i.yaml"
+    config.write_text(f"instances:\n  - {{name: {name}, environment: prod, subscriptionId: {SUB}, resourceGroup: rg-other}}\n")
+    assert cli.main(["run", "--config", str(config), "--out", str(tmp_path / "out")]) == 0
+    model = load_model(tmp_path / "out")
+    assert {m["status"] for m in model["instances"][0]["modules"].values()} == {"ok"}
+    return {f["ruleId"]: f for f in model["findings"]}, model, asked
+
+
+def test_v2_instance_is_not_told_to_move_to_v2(tmp_path, monkeypatch):
+    found, model, asked = _run_tier(
+        tmp_path, monkeypatch, "StandardV2", capacity=2, load={"CpuPercent_Gateway": 20, "MemoryPercent_Gateway": 81}
+    )
+    assert "Capacity" not in asked  # always 0 on v2
+    assert "MemoryPercent_Gateway: 81" in found["USE-002"]["evidence"]
+    assert "Standard v2 tier" in found["REL-003"]["evidence"]
+    assert not {r for r in found if r.startswith("RDY-") and not r.startswith("RDY-AIGW")}
+    assert {a["wave"] for a in model["apis"]} <= {"already on v2", "confirm or retire"}
+    wb = load_workbook(tmp_path / "out" / "apim-assessment.xlsx")
+    assert "already runs on a v2 tier" in wb["v2 upgrade"]["A2"].value
+    assert "already on Standard v2" in [c.value for c in wb["Summary"][7]]
+
+
+def test_consumption_instance(tmp_path, monkeypatch):
+    found, model, asked = _run_tier(tmp_path, monkeypatch, "Consumption", capacity=0)
+    assert asked == ["Requests"]
+    assert {"OBS-001", "SEC-010", "SEC-012", "USE-002"}.isdisjoint(found)  # features this tier does not have
+    assert "OBS-005" in found and "Consumption tier cannot" in found["REL-003"]["evidence"]
+    v2 = model["instances"][0]["modules"]["07-target-readiness"]["data"]["v2"]
+    assert v2["target"] == "Standard v2" and "optional" in v2["reasons"][0]
+    assert "cannot send request logs" in " ".join(g for _, g, _ in model["blindSpots"])
+
+
+def test_capacity_uses_the_busiest_hour_not_short_spikes(tmp_path, monkeypatch):
+    found, _, _ = _run_tier(tmp_path, monkeypatch, "Standard", capacity=2, load={"Capacity": 55})
+    assert "USE-002" not in found  # the 99% spike is ignored
+    found, _, _ = _run_tier(tmp_path, monkeypatch, "Standard", capacity=1, load={"Capacity": 55})
+    assert "with 1 unit(s)" in found["USE-002"]["evidence"]
+
+
+def test_token_limit_advice_on_consumption():
+    from types import SimpleNamespace
+
+    from assess.modules import m03_ai_policy
+
+    api = {"id": "chat", "name": "Chat", "family": "proxiedModelApi", "subscriptionRequired": True, "operations": []}
+    config = {"policies": {}, "backends": [], "apis": [api]}
+    res = m03_ai_policy.run(SimpleNamespace(name="x", environment="prod"), {"sku": "Consumption"}, config)
+    evidence = next(f["evidence"] for f in res["findings"] if f["ruleId"] == "AI-001")
+    assert "Consumption tier does not support this policy" in evidence
+    assert "OBS-002" not in {f["ruleId"] for f in res["findings"]}

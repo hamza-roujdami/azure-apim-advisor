@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from assess import tiers
 from assess.azure import AccessError, ReadOnlyAzure
 from assess.rules import finding
 
@@ -80,6 +81,7 @@ def run(az: ReadOnlyAzure, inst) -> dict:
         "name": svc.get("name"),
         "location": svc.get("location"),
         "sku": sku.get("name"),
+        "tierFamily": tiers.family(sku.get("name")),
         "capacity": sku.get("capacity"),
         "zones": svc.get("zones") or [],
         "additionalLocations": [a.get("location") for a in p.get("additionalLocations") or []],
@@ -100,8 +102,10 @@ def run(az: ReadOnlyAzure, inst) -> dict:
         ),
         "publicIps": p.get("publicIPAddresses") or [],
         "privateIps": p.get("privateIPAddresses") or [],
-        # developerPortalStatus only applies to v2 tiers; the classic portal is always deployed.
-        "developerPortalStatus": (p.get("developerPortalStatus") or "Enabled") if str(sku.get("name", "")).endswith("V2") else "Enabled",
+        # developerPortalStatus only applies to v2 tiers. The classic portal is always deployed; Consumption has none.
+        "developerPortalStatus": {"v2": p.get("developerPortalStatus") or "Enabled", "consumption": "Disabled"}.get(
+            tiers.family(sku.get("name")), "Enabled"
+        ),
         "legacyProtocols": [label for k, label in LEGACY_PROTOCOLS.items() if custom.get(k)],
         "weakCiphers": [k.replace(WEAK_CIPHER_PREFIX, "") for k, v in custom.items() if k.startswith(WEAK_CIPHER_PREFIX) and v],
         "minApiVersion": (p.get("apiVersionConstraint") or {}).get("minApiVersion") or "",
@@ -121,15 +125,16 @@ def run(az: ReadOnlyAzure, inst) -> dict:
 def _findings(inst, d: dict) -> list[dict]:
     f = []
     prod = inst.environment == "prod"
+    label, consumption = tiers.label(d["sku"]), tiers.family(d["sku"]) == "consumption"
     if d["sku"] == "Developer" and prod:
         f.append(finding("REL-001", inst, "Production environment runs on the Developer tier, which has no SLA."))
-    if prod and d["sku"] == "Premium" and not d["zones"]:
-        f.append(finding("REL-002", inst, f"Premium instance in {d['location']} has no availability zones."))
-    if prod and d["sku"] in ("Basic", "Standard"):
-        f.append(finding("REL-003", inst, f"{d['sku']} tier cannot use availability zones or multiple regions."))
+    if prod and d["sku"] in tiers.ZONE_TIERS and not d["zones"]:
+        f.append(finding("REL-002", inst, f"{label} instance in {d['location']} has no availability zones."))
+    if prod and d["sku"] in tiers.LABELS and d["sku"] not in tiers.ZONE_TIERS | {"Developer"}:
+        f.append(finding("REL-003", inst, f"{label} tier cannot use availability zones or multiple regions."))
     if d["platformVersion"] == "stv1":
         f.append(finding("REL-004", inst, "Instance still runs on the retired stv1 compute platform."))
-    if not d["diagnosticSettings"]:
+    if not d["diagnosticSettings"] and not consumption:  # Consumption has no request logs in Azure Monitor
         f.append(finding("OBS-001", inst, "No diagnostic settings on the instance.", severity="high" if prod else "medium"))
     if d["legacyProtocols"]:
         f.append(finding("SEC-008", inst, "Enabled: " + ", ".join(d["legacyProtocols"])))
@@ -137,7 +142,7 @@ def _findings(inst, d: dict) -> list[dict]:
         f.append(finding("SEC-009", inst, "Enabled: " + ", ".join(d["weakCiphers"])))
     if d["identity"] == "None":
         f.append(finding("SEC-013", inst, "No managed identity on the instance."))
-    if d["defenderForApis"] not in ("Standard", "unknown"):
+    if d["defenderForApis"] not in ("Standard", "unknown") and not consumption:
         f.append(finding("SEC-012", inst, f"Defender for APIs plan on the subscription: {d['defenderForApis']}."))
     exposed = d["publicNetworkAccess"] == "Enabled" and d["vnetType"] != "Internal" and d["privateEndpoints"] == 0
     if exposed and prod:

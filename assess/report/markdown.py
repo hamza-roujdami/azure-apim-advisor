@@ -18,7 +18,7 @@ def build(model: dict) -> str:
         "",
         "## Health per instance",
         "",
-        "| Instance | Env | SKU | Overall | " + " | ".join(PILLARS) + " | High | v2 target | v2 readiness | AI Gateway in region |",
+        "| Instance | Env | SKU | Overall | " + " | ".join(PILLARS) + " | High | v2 option | v2 readiness | AI Gateway in region |",
         "|---" * (8 + len(PILLARS)) + "|",
     ]
     for i in insts:
@@ -39,7 +39,7 @@ def build(model: dict) -> str:
 
     apis = model["apis"]
     lines += ["", "## v2 upgrade (all APIs)", "", "| Plan | APIs |", "|---|---|"]
-    for w in ("wave 1", "wave 2", "stay on classic", "confirm or retire"):
+    for w in ("wave 1", "wave 2", "stay on current tier", "already on v2", "confirm or retire"):
         n = sum(a["wave"] == w for a in apis)
         if n:
             lines.append(f"| {w} | {n} |")

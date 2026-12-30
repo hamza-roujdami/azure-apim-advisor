@@ -36,7 +36,7 @@ A run takes 2 to 5 minutes per instance. Everything it does is a read: ARM GET, 
 4. **Consumers, APIs, Backends, Policies**: confirm with the team that the inventory is right. Unknown callers
    need a name.
 5. **Findings**: agree owners and status in the sheet; it becomes their backlog.
-6. **v2 upgrade**: the recommended v2 tier and why, what blocks or needs a workaround, the step-by-step approach.
+6. **v2 upgrade** (only for instances not on v2 yet, and optional): the matching v2 tier and why, what blocks or needs a workaround, the step-by-step approach.
 7. **Azure AI Gateway**: only if they run AI workloads.
 8. **Context**: fill in the questions together; answers can change the target.
 

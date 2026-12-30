@@ -242,7 +242,7 @@ def cmd_report(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="assess", description="Read-only assessment of Azure API Management classic instances.")
+    p = argparse.ArgumentParser(prog="assess", description="Read-only assessment of Azure API Management instances, any tier.")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="Collect from Azure (read-only), then build the report")

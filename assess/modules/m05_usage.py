@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from assess import tiers
 from assess.azure import AccessError, ReadOnlyAzure
 from assess.rules import finding
 
@@ -86,30 +87,44 @@ def run(az: ReadOnlyAzure, inst, inventory: dict, window_days: int) -> dict:
     start = end - timedelta(days=window_days)
     timespan = f"{start:%Y-%m-%dT%H:%M:%SZ}/{end:%Y-%m-%dT%H:%M:%SZ}"
 
-    # Metrics (Monitoring Reader). Capacity applies to classic tiers.
+    # Metrics (Monitoring Reader). Each tier family has its own capacity metrics.
+    family = tiers.family(inventory.get("sku"))
     metrics = {}
-    for name, agg in (("Capacity", "Average,Maximum"), ("Requests", "Total")):
+    load: list[dict] = []
+    for name in [*tiers.CAPACITY_METRICS.get(family, ["Capacity"]), "Requests"]:
         try:
             m = az.get(
                 f"{inst.resource_id}/providers/Microsoft.Insights/metrics",
                 "2023-10-01",
-                {"metricnames": name, "timespan": timespan, "interval": "PT1H", "aggregation": agg},
+                {
+                    "metricnames": name,
+                    "timespan": timespan,
+                    "interval": "PT1H",
+                    "aggregation": "Total" if name == "Requests" else "Average",
+                },
             )
         except AccessError as e:
             data["errors"][f"metric:{name}"] = str(e)
             continue
         pts = [p for series in m.get("value", []) for ts in series.get("timeseries", []) for p in ts.get("data", [])]
-        if name == "Capacity":
-            avgs = [p["average"] for p in pts if p.get("average") is not None]
-            maxs = [p["maximum"] for p in pts if p.get("maximum") is not None]
-            metrics[name] = {"avg": round(sum(avgs) / len(avgs), 1) if avgs else None, "max": max(maxs) if maxs else None}
-        else:
+        if name == "Requests":
             metrics[name] = {"total": sum(p.get("total") or 0 for p in pts)}
+            continue
+        avgs = [p["average"] for p in pts if p.get("average") is not None]
+        if avgs:
+            # Busiest hour by average: Microsoft advises against using short "Maximum" spikes for scaling decisions.
+            load.append({"metric": name, "avg": round(sum(avgs) / len(avgs), 1), "peak": round(max(avgs), 1)})
+    if load:
+        metrics["Capacity"] = max(load, key=lambda x: x["peak"])
     if metrics:
         data["metrics"] = metrics
 
     if not ws:
-        data["errors"]["logs"] = "No Log Analytics workspace configured or found in diagnostic settings"
+        data["errors"]["logs"] = (
+            "The Consumption tier does not send request logs to Log Analytics"
+            if family == "consumption"
+            else "No Log Analytics workspace configured or found in diagnostic settings"
+        )
     else:
         try:
             wsr = az.get(ws, "2023-09-01")
@@ -126,10 +141,10 @@ def run(az: ReadOnlyAzure, inst, inventory: dict, window_days: int) -> dict:
 
     if not data["queries"] and "metrics" not in data:
         raise Skip("; ".join(f"{k}: {v}" for k, v in data["errors"].items()))
-    return {"data": data, "findings": _findings(inst, data)}
+    return {"data": data, "findings": _findings(inst, data, inventory.get("capacity") or 0)}
 
 
-def _findings(inst, d: dict) -> list[dict]:
+def _findings(inst, d: dict, units: int = 0) -> list[dict]:
     f = []
     totals = (d["queries"].get("totals") or [{}])[0] if d["queries"].get("totals") else {}
     req = totals.get("requests") or 0
@@ -141,6 +156,11 @@ def _findings(inst, d: dict) -> list[dict]:
         if (totals.get("e5xx") or 0) / req > 0.01:
             f.append(finding("USE-003", inst, f"{totals['e5xx']} of {req} requests ({100 * totals['e5xx'] / req:.1f}%) returned 5xx."))
     cap = (d.get("metrics") or {}).get("Capacity")
-    if cap and (cap.get("max") or 0) >= 70:
-        f.append(finding("USE-002", inst, f"Capacity peaked at {cap['max']}% (average {cap['avg']}%)."))
+    # Microsoft guidance: scale above 60-70% for a long period, or above 40% with a single unit.
+    limit = 40 if units == 1 else 70
+    if cap and cap["peak"] >= limit:
+        evidence = (
+            f"{cap['metric']}: {cap['peak']}% average in the busiest hour ({cap['avg']}% overall), with {units or 'unknown'} unit(s)."
+        )
+        f.append(finding("USE-002", inst, evidence))
     return f

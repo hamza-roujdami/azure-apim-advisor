@@ -1,5 +1,5 @@
 # Target readiness rules.
-# v2 tiers (Basic v2, Standard v2, Premium v2): classic features unavailable or replaced in v2, from
+# v2 tiers (Basic v2, Standard v2, Premium v2): features unavailable or replaced in v2, from
 # https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
 # verdictIfUsed: what it means for a move to v2 when the feature is in use.
 
@@ -18,7 +18,7 @@
   title: Self-hosted gateway in use
   severity: high
   verdictIfUsed: blocker
-  recommendation: Self-hosted gateway is not available in v2 tiers. Keep these workloads on classic or redesign their hosting.
+  recommendation: Self-hosted gateway is not available in v2 tiers. Keep these workloads on their current tier or redesign their hosting.
   learnUrl: https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview
 
 - id: RDY-GIT
@@ -126,7 +126,7 @@
   title: Recommended v2 tier not offered in this region
   severity: high
   verdictIfUsed: blocker
-  recommendation: Check the v2 region list and plan for a supported region, or harden the classic instance until that v2 tier is available.
+  recommendation: Check the v2 region list and plan for a supported region, or improve the current instance until that v2 tier is available.
   learnUrl: https://learn.microsoft.com/azure/api-management/api-management-region-availability
 
 - id: RDY-AIGW-REGION
@@ -135,7 +135,7 @@
   title: Azure AI Gateway not offered in this region
   severity: info
   verdictIfUsed: blocker
-  recommendation: Keep AI workloads on API Management (classic hardened or v2) until Azure AI Gateway is offered in your region.
+  recommendation: Keep AI workloads on API Management until Azure AI Gateway is offered in your region.
   learnUrl: https://aka.ms/aigateway/docs
 
 - id: RDY-AIGW-FIT

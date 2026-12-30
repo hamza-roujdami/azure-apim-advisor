@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from assess import policy as pol
+from assess import tiers
 from assess.modules.m02_config import api_policy_xml
 from assess.rules import finding
 
@@ -27,6 +28,8 @@ def backend_auth(api: dict, xml: str, backends: dict) -> str:
 
 
 def run(inst, inventory: dict, config: dict) -> dict:
+    consumption = tiers.family(inventory.get("sku")) == "consumption"
+    not_here = " The Consumption tier does not support this policy: it needs another tier." if consumption else ""
     policies = config["policies"]
     backends = {b["name"]: b for b in config["backends"]}
     rows, f = [], []
@@ -66,11 +69,13 @@ def run(inst, inventory: dict, config: dict) -> dict:
         asset = api["id"]
         if is_model:
             if not ctl["tokenLimit"]:
-                f.append(finding("AI-001", inst, "No llm-token-limit or azure-openai-token-limit at any scope.", asset))
+                f.append(finding("AI-001", inst, "No llm-token-limit or azure-openai-token-limit at any scope." + not_here, asset))
             elif metering == "subscription":
                 f.append(finding("AI-007", inst, "Token limit counter-key is the subscription ID, not the caller identity.", asset))
             if not ctl["tokenMetrics"]:
-                f.append(finding("AI-002", inst, "No llm-emit-token-metric or azure-openai-emit-token-metric at any scope.", asset))
+                f.append(
+                    finding("AI-002", inst, "No llm-emit-token-metric or azure-openai-emit-token-metric at any scope." + not_here, asset)
+                )
             if not ctl["contentSafety"]:
                 f.append(finding("AI-003", inst, "No llm-content-safety at any scope.", asset))
             if b_auth in ("literalKey", "key", "policyHeader"):
@@ -100,7 +105,7 @@ def run(inst, inventory: dict, config: dict) -> dict:
     ai_present = any(r["family"] in MODEL_FAMILIES for r in rows)
     if ai_present and inventory.get("diagnosticSettings") and not inventory.get("llmLogsCategoryEnabled"):
         f.append(finding("OBS-002", inst, "Diagnostic settings exist but do not include generative AI gateway logs."))
-    if ai_present and not inventory.get("diagnosticSettings"):
+    if ai_present and not inventory.get("diagnosticSettings") and not consumption:
         f.append(finding("OBS-002", inst, "No diagnostic settings, so no token or prompt logs for model APIs."))
     if has_mcp:
         for d in config.get("serviceDiagnostics", []):

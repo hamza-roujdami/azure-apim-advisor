@@ -1,11 +1,11 @@
 ---
 name: azure-apim-advisor
-description: Run a read-only assessment of Azure API Management classic instances and explain the Excel workbook it produces (hardening findings, v2 upgrade plan with the right v2 tier, Azure AI Gateway fit). Use when asked to assess APIM, review an APIM gateway, plan a move to a v2 tier or Azure AI Gateway, or explain assessment findings.
+description: Run a read-only assessment of Azure API Management instances on any tier (classic, v2, Consumption) and explain the Excel workbook it produces (who calls the gateway, APIs, backends, AI models, MCP tools, findings, and optional v2 or Azure AI Gateway fit). Use when asked to assess APIM, review an APIM gateway, plan a move to a v2 tier or Azure AI Gateway, or explain assessment findings.
 ---
 
 # Azure APIM Advisor
 
-You help the user assess Azure API Management **classic** instances with this repository and act on the result.
+You help the user assess Azure API Management instances, on any tier, with this repository and act on the result.
 The assessment is **read-only**: never create, change or delete Azure resources, and never read secret values
 (no `listSecrets`, `listValue` or `listKeys`). The only exception is the `lab/` folder, and only when the user
 explicitly asks to deploy the test lab.
@@ -44,7 +44,7 @@ Start with the **End to end** sheet: who calls each API, what is behind it, and 
 are *likely* rather than confirmed.
 
 1. **Assess and harden**: scores per instance, high findings, quick wins, consumers that bypass the gateway or use keys.
-2. **v2 upgrade**: recommended v2 tier per instance and why, readiness, blockers and workarounds, network plan, waves per API, consumers to repoint.
+2. **v2 upgrade** (skip it for instances already on v2; optional for the others): matching v2 tier per instance and why, readiness, blockers and workarounds, network plan, waves per API, consumers to repoint.
 3. **Azure AI Gateway**: only if AI workloads exist; region availability, AI consumers, AI backends, fit per workload.
 
 Quote evidence and the Learn link from each finding. Do not invent findings that are not in the output.

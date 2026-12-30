@@ -1,8 +1,9 @@
-"""07 Target readiness: the right v2 tier per classic instance, v2 feature readiness, and Azure AI Gateway fit."""
+"""07 Target readiness: the right v2 tier for instances that are not on v2 yet, v2 feature readiness, and Azure AI Gateway fit."""
 
 from __future__ import annotations
 
 from assess import policy as pol
+from assess import tiers
 from assess.azure import AccessError, ReadOnlyAzure
 from assess.rules import finding, load_rules
 
@@ -13,6 +14,7 @@ VERDICT_RANK = {"ok": 0, "check": 1, "workaround": 2, "blocker": 3}
 def detect(inventory: dict, config: dict) -> dict[str, tuple[bool | None, str]]:
     """Feature key -> (in use?, evidence). None means it cannot be detected read-only."""
     inv, cfg = inventory, config
+    consumption = tiers.family(inv.get("sku")) == "consumption"
     renegotiate = [h["hostName"] for h in inv.get("hostnames", []) if h.get("negotiateClientCertificate")]
     managed_certs = [h["hostName"] for h in inv.get("hostnames", []) if h.get("certificateSource") == "Managed"]
     subnet = inv.get("subnet") or {}
@@ -46,8 +48,16 @@ def detect(inventory: dict, config: dict) -> dict[str, tuple[bool | None, str]]:
             inv.get("vnetType") in ("External", "Internal"),
             f"{inv.get('vnetType')} mode" + (f", subnet {subnet.get('addressPrefix')}" if subnet.get("addressPrefix") else ""),
         ),
-        "RDY-BACKUP": (None, "Backup and restore use cannot be read from configuration; ask the team"),
-        "RDY-ANALYTICS": (None, "Built-in analytics may be in use; confirm with the team"),
+        "RDY-BACKUP": (
+            (False, "not available in the Consumption tier")
+            if consumption
+            else (None, "Backup and restore use cannot be read from configuration; ask the team")
+        ),
+        "RDY-ANALYTICS": (
+            (False, "not available in the Consumption tier")
+            if consumption
+            else (None, "Built-in analytics may be in use; confirm with the team")
+        ),
         "RDY-PORTAL": (
             None if inv.get("developerPortalStatus") != "Disabled" else False,
             f"Developer portal {inv.get('developerPortalStatus', 'Enabled')}; check use of reports and custom widgets",
@@ -86,9 +96,15 @@ V2_RANK = {"BasicV2": 0, "StandardV2": 1, "PremiumV2": 2}
 CLASSIC_TO_V2 = {"Developer": "BasicV2", "Basic": "BasicV2", "Standard": "StandardV2", "Premium": "PremiumV2"}
 
 
-def recommend_tier(inv: dict) -> tuple[str, list[str]]:
-    """Pick the v2 tier that matches what the classic instance uses today."""
+def recommend_tier(inv: dict, environment: str = "") -> tuple[str, list[str]]:
+    """Pick the v2 tier that matches what the instance uses today. Not for instances already on v2."""
     sku = inv.get("sku") or ""
+    if tiers.family(sku) == "consumption":
+        tier = "StandardV2" if environment == "prod" else "BasicV2"
+        return tier, [
+            f"optional: Consumption cannot be upgraded in place, so {V2_LABEL[tier]} means a new instance",
+            "worth considering if you need request logs in Log Analytics, MCP servers, limits by key or by token, or private backends",
+        ]
     tier = CLASSIC_TO_V2.get(sku, "StandardV2")
     reasons = [f"Classic {sku} maps to {V2_LABEL[tier]}"]
 
@@ -122,16 +138,16 @@ def network_plan(inv: dict, tier: str) -> str:
     mode = inv.get("vnetType", "None")
     subnet = (inv.get("subnet") or {}).get("addressPrefix", "")
     label = V2_LABEL[tier]
-    new_subnet = "Create a new dedicated subnet (the classic subnet stays in use during a side-by-side migration)."
+    new_subnet = "Create a new dedicated subnet (the current subnet stays in use during a side-by-side migration)."
     delegation = "Microsoft.ApiManagement/service" if tier == "PremiumV2" else "Microsoft.Web/serverFarms"
     if mode == "Internal":
         return (
-            f"Classic internal VNet ({subnet}) -> {label} VNet injection: subnet delegated to {delegation}, "
+            f"Internal VNet ({subnet}) -> {label} VNet injection: subnet delegated to {delegation}, "
             f"minimum /27, /24 recommended, set at creation; add a private DNS A record. {new_subnet}"
         )
     if mode == "External":
         return (
-            f"Classic external VNet ({subnet}) -> {label} VNet integration (subnet delegated to {delegation}) keeps the gateway public "
+            f"External VNet ({subnet}) -> {label} VNet integration (subnet delegated to {delegation}) keeps the gateway public "
             f"and reaches private backends{' (or VNet injection for a private gateway)' if tier == 'PremiumV2' else ''}. {new_subnet}"
         )
     if inv.get("privateEndpoints"):
@@ -142,11 +158,15 @@ def network_plan(inv: dict, tier: str) -> str:
 
 
 def sizing(inv: dict, usage: dict | None, tier: str) -> str:
+    if tiers.family(inv.get("sku")) == "consumption":
+        return f"Today: Consumption scales by itself. Start {V2_LABEL[tier]} with 1 unit and load test before cut-over."
     units = inv.get("capacity") or 1
     limit = 30 if tier == "PremiumV2" else 10
     cap = ((usage or {}).get("metrics") or {}).get("Capacity") or {}
-    peak = cap.get("max")
-    base = f"Today: {inv.get('sku')} x {units} unit(s)" + (f", peak capacity {peak}%" if peak is not None else ", capacity not measured")
+    peak = cap.get("peak")
+    base = f"Today: {inv.get('sku')} x {units} unit(s)" + (
+        f", {peak}% capacity in the busiest hour" if peak is not None else ", capacity not measured"
+    )
     return f"{base}. Start {V2_LABEL[tier]} with {min(units, limit)} unit(s) and load test before cut-over; {V2_LABEL[tier]} scales to {limit} units."
 
 
@@ -227,7 +247,7 @@ def advisor(az: ReadOnlyAzure, rid: str) -> list[dict] | None:
 
 
 def identity_grants(az: ReadOnlyAzure, sub: str, principal_id: str) -> list[dict] | None:
-    """Role assignments held by the classic instance's system identity: each must be granted again to the v2 identity."""
+    """Role assignments held by the instance's system identity: each must be granted again to the v2 identity."""
     if not principal_id:
         return []
     try:
@@ -263,7 +283,8 @@ def run(az: ReadOnlyAzure, inst, inventory: dict, config: dict, ai_rows: list[di
     rules = load_rules()
     rows, f = [], []
     worst = "ok"
-    for key, (in_use, evidence) in detect(inventory, config).items():
+    on_v2 = tiers.family(inventory.get("sku")) == "v2"
+    for key, (in_use, evidence) in ({} if on_v2 else detect(inventory, config)).items():
         r = rules[key]
         if in_use is None:
             verdict = "check"
@@ -280,9 +301,12 @@ def run(az: ReadOnlyAzure, inst, inventory: dict, config: dict, ai_rows: list[di
             f.append(finding(key, inst, evidence, severity="high" if verdict == "blocker" else "medium", verdict=verdict))
 
     loc = (inventory.get("location") or "").lower().replace(" ", "")
-    tier, reasons = recommend_tier(inventory)
-    skus = sku_regions(az, inst.subscription_id)
-    tier_available = None if skus is None else loc in skus.get(tier, [])
+    if on_v2:
+        tier, reasons, tier_available, worst = inventory["sku"], ["already on a v2 tier: nothing to move"], None, "already on v2"
+    else:
+        tier, reasons = recommend_tier(inventory, inst.environment)
+        skus = sku_regions(az, inst.subscription_id)
+        tier_available = None if skus is None else loc in skus.get(tier, [])
     if tier_available is False:
         f.append(finding("RDY-V2-REGION", inst, f"{V2_LABEL[tier]} is not offered in {inventory.get('location')} for this subscription."))
 
@@ -299,13 +323,13 @@ def run(az: ReadOnlyAzure, inst, inventory: dict, config: dict, ai_rows: list[di
     data = {
         "v2": {
             "targetTier": tier,
-            "target": V2_LABEL[tier],
+            "target": f"already on {V2_LABEL[tier]}" if on_v2 else V2_LABEL[tier],
             "reasons": reasons,
             "verdict": worst,
             "regionAvailable": tier_available,
-            "networkPlan": network_plan(inventory, tier),
-            "sizing": sizing(inventory, usage, tier),
-            "identityGrants": identity_grants(az, inst.subscription_id, inventory.get("identityPrincipalId", "")),
+            "networkPlan": "" if on_v2 else network_plan(inventory, tier),
+            "sizing": "" if on_v2 else sizing(inventory, usage, tier),
+            "identityGrants": [] if on_v2 else identity_grants(az, inst.subscription_id, inventory.get("identityPrincipalId", "")),
             "advisor": advisor(az, inst.resource_id),
             "features": rows,
         },

@@ -3,8 +3,8 @@
 Understand and assess an existing Azure API Management (APIM) gateway, end to end, before you decide what to change.
 
 Over time, a gateway collects APIs, AI models, MCP servers, policies and callers, and few people still see the whole
-picture. This toolkit reads your **classic** instances (Developer, Basic, Standard, Premium), shows how they are
-designed and used, and recommends what to improve, based on Microsoft guidance.
+picture. This toolkit reads your API Management instances, **on any tier**, shows how they are designed and
+used, and recommends what to improve, based on Microsoft guidance.
 
 > [!IMPORTANT]
 > Community accelerator, **not an official Microsoft tool**. Provided as-is, without support.
@@ -13,13 +13,25 @@ designed and used, and recommends what to improve, based on Microsoft guidance.
 **It is an assessment, not a migration tool.** It only reads from Azure and never changes anything. A move to another
 tier is one possible outcome, not the goal.
 
+## Which tiers it covers
+
+| Tier | What you get | Tested on a live instance |
+| --- | --- | --- |
+| **Classic:** Developer, Basic, Standard | Everything | Yes |
+| **Classic:** Premium | Everything | Not yet |
+| **v2:** Basic v2, Standard v2, Premium v2 | Everything, using the v2 capacity metrics. The v2 upgrade sheet doesn't apply | Not yet |
+| **Consumption** | Configuration, security, backends and AI checks. No real callers or traffic, because this tier can't send request logs to Log Analytics | Not yet |
+
+You can assess instances on different tiers in the same run. Tiers marked *Not yet* are tested with fictional data and
+built from the Microsoft documentation. If something looks wrong, please open an issue, without any real configuration in it.
+
 ## How it works
 
 ```text
  1. ASSESS                         2. RECOMMEND                     3. DECIDE
  What do we have?           ──►    What should improve?      ──►    What do we do next?
- consumers, APIs, policies,        findings with evidence,          fix on classic, and only if
- backends, AI models, MCP          severity, fix and a              it makes sense: v2 or
+ consumers, APIs, policies,        findings with evidence,          fix what you have, and only if
+ backends, AI models, MCP          severity, fix and a              it makes sense: another tier or
  tools, security, usage            Microsoft Learn link             Azure AI Gateway
 ```
 
@@ -64,7 +76,7 @@ A coding assistant can then explain the results and help you plan: see
 
 ### 3. Decide: what comes next
 
-Most findings can be fixed on the classic instance you have today. If you are also considering a move, two more
+Most findings can be fixed on the tier you have today. If you are also considering a move, two more
 sheets help: **v2 upgrade** and **Azure AI Gateway**. See [docs/moving.md](docs/moving.md).
 
 ## What you get
@@ -132,7 +144,7 @@ explaining the results. It keeps the agent read-only: no Azure writes, no secret
 | 04 | Drift | Differences between environments (needs two or more instances) |
 | 05 | Usage | Requests, latency, errors, 429s, tokens per model and caller, capacity |
 | 06 | Security | Secrets storage, keys and subscriptions, exposure, portal sign-up, TLS |
-| 07 | Target readiness | Recommended v2 tier per instance, v2 readiness per feature (ok, workaround, blocker), region availability, network plan, identity role assignments to re-create, Azure Advisor; Azure AI Gateway fit |
+| 07 | Target readiness | For instances not on v2 yet: matching v2 tier, v2 readiness per feature (ok, workaround, blocker), region availability, network plan, identity role assignments to re-create, Azure Advisor; Azure AI Gateway fit |
 | 08 | Consumers | Foundry connections and agents, Container Apps, callers in the logs and the Azure resource behind each client IP: who calls what, and how |
 | 09 | Backends | What is behind each API, configured or seen in the logs: Azure resource, sign-in, MCP tools and models |
 
@@ -140,7 +152,8 @@ Rules live in `rules/*.yaml`, each with its Microsoft Learn source.
 
 ## How it was tested
 
-On 29 December 2026, against three live **classic** instances in our lab: Dev (Developer), UAT (Basic) and Prod (Standard).
+On 29 December 2026 with version 0.3.0, against three live **classic** instances in our lab: Dev (Developer), UAT (Basic)
+and Prod (Standard). Version 0.4.0 added the other tiers and is tested with fictional data.
 
 | What | Result |
 | --- | --- |
@@ -157,7 +170,7 @@ What the lab contained:
   servers (built from REST APIs, and external).
 - **Setup:** well-protected, partly protected and unprotected APIs, with weak settings added on purpose.
 
-**Not tested live:** Premium (multi-region, VNet), AKS, Application Gateway, Functions, private endpoints, and large
+**Not tested live:** the v2 tiers, Consumption, Premium (multi-region, VNet), AKS, Application Gateway, Functions, private endpoints, and large
 instances with hundreds of APIs. Foundry hosted agents were tested on 22 December, not in this run.
 
 You can deploy the same lab in your own subscription: see [`lab/`](lab/README.md). It creates Azure resources and costs money.
@@ -165,13 +178,15 @@ You can deploy the same lab in your own subscription: see [`lab/`](lab/README.md
 ## Roadmap
 
 - [x] Assess and harden: inventory, workload types, AI governance, security, usage, drift, consumers
-- [x] v2 upgrade sheet (right v2 tier per instance) and Azure AI Gateway sheet
+- [x] All tiers: classic, v2 and Consumption
+- [x] v2 upgrade sheet (matching v2 tier per instance) and Azure AI Gateway sheet
 - [x] Lab with Foundry agents and self-hosted agents; acceptance check
 - [x] End-to-end view: consumers, APIs and backends (REST, MCP tools, models), with blind spots
 - [x] End-to-end view tested on three live classic instances
 - [ ] AI design review: a prioritized plan from the assessment, with evidence and Learn links
 - [x] Reader-only run validated
-- [ ] Live test on Premium, AKS and Application Gateway
+- [ ] Live test on the v2 tiers, Consumption, Premium, AKS and Application Gateway
+- [ ] Read Application Insights, to see callers on Consumption
 - [ ] A2A agent APIs and unified model APIs in the lab
 - [ ] Re-run tracking: carry owner and status forward between runs
 - [ ] Cost comparison per target from public Azure retail prices

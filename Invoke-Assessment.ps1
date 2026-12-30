@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-  Read-only assessment of Azure API Management classic instances.
+  Read-only assessment of Azure API Management instances, any tier.
 .DESCRIPTION
   Runs every module for every instance in config/instances.yaml and writes
   out/apim-assessment.xlsx, out/report.md and out/findings.json.

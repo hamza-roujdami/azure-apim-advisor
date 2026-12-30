@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from assess import policy as pol
+from assess import tiers
 from assess.modules.m02_config import api_policy_xml
 from assess.rules import finding
 
@@ -61,5 +62,10 @@ def run(inst, inventory: dict, config: dict) -> dict:
         api_level = [a["id"] for a in config["apis"] if any(d["name"] == "azuremonitor" for d in a.get("diagnostics", []))]
         scope = f"only {len(api_level)} API(s) log: {', '.join(api_level)}" if api_level else "no API logs"
         f.append(finding("OBS-004", inst, f"No Azure Monitor logging at All APIs scope; {scope}."))
+
+    if tiers.family(inventory.get("sku")) == "consumption" and not any(
+        d["name"] == "applicationinsights" for d in config.get("serviceDiagnostics", [])
+    ):
+        f.append(finding("OBS-005", inst, "No Application Insights logging at All APIs scope."))
 
     return {"data": {"checked": True}, "findings": f}

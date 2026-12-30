@@ -2,13 +2,13 @@
 
 > Community accelerator, not an official Microsoft tool. Validate findings against Microsoft Learn.
 
-Run: 2026-12-29T15:03:20Z · Instances: 2 · Findings: 64
+Run: 2026-12-30T08:23:39Z · Instances: 2 · Findings: 64
 
 Full detail is in **apim-assessment.xlsx**.
 
 ## Health per instance
 
-| Instance | Env | SKU | Overall | Security | AI governance | Reliability | Observability | Consistency | High | v2 target | v2 readiness | AI Gateway in region |
+| Instance | Env | SKU | Overall | Security | AI governance | Reliability | Observability | Consistency | High | v2 option | v2 readiness | AI Gateway in region |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | apim-contoso-dev | dev | Developer | 65 | 0 | 54 | 93 | 79 | 100 | 11 | Basic v2 | blocker | no |
 | apim-contoso-prod | prod | Premium | 73 | 18 | 83 | 86 | 86 | 93 | 3 | Premium v2 | workaround | no |
@@ -31,7 +31,7 @@ Full detail is in **apim-assessment.xlsx**.
 | Plan | APIs |
 |---|---|
 | wave 2 | 7 |
-| stay on classic | 1 |
+| stay on current tier | 1 |
 | confirm or retire | 3 |
 
 ## Azure AI Gateway (AI workloads)

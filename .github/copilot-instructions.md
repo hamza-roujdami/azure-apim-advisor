@@ -5,7 +5,7 @@ use the `azure-apim-advisor` skill in `.agents/skills/`.
 
 ## Project purpose
 
-This repository assesses Azure API Management classic instances and produces an Excel workbook
+This repository assesses Azure API Management instances on any tier and produces an Excel workbook
 (assess and harden, v2 upgrade, Azure AI Gateway), a Markdown summary, and JSON findings. The assessment is read-only: it must not create, update,
 or delete Azure resources or expose secret values.
 
@@ -29,7 +29,7 @@ or delete Azure resources or expose secret values.
 
 - Prefer official Microsoft Learn guidance and Azure SDK/CLI patterns.
 - For APIM and AI gateway configuration, use the Azure AI Gateway plugin and supported APIM policies.
-- Keep classic-tier assessment separate from target readiness for Premium v2 and Azure AI Gateway.
+- Support every tier (classic, v2, Consumption). Keep the assessment separate from readiness for a move to v2 or Azure AI Gateway.
 - Distinguish workload types: REST, model API, MCP server, and agent.
 
 ## Verification

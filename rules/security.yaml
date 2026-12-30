@@ -162,7 +162,7 @@
 
 - id: REL-002
   area: Reliability
-  title: Production Premium instance without availability zones
+  title: Production instance without availability zones
   severity: medium
   quickWin: false
   recommendation: Enable zone redundancy where the region supports it.
@@ -173,7 +173,7 @@
   title: Production tier without zones or multi-region
   severity: medium
   quickWin: false
-  recommendation: Basic and Standard cannot use zones or multiple regions. Consider Premium, or Premium v2 with zone redundancy, for production resilience.
+  recommendation: Only Premium and Premium v2 support availability zones, and only Premium supports multiple regions. Consider one of them if production needs that resilience.
   learnUrl: https://learn.microsoft.com/azure/api-management/api-management-features
 
 - id: REL-004
@@ -216,6 +216,14 @@
   recommendation: Enable Azure Monitor logging for All APIs (APIs > All APIs > Settings > Diagnostic logs > Azure Monitor). A diagnostic setting alone sends no gateway logs; the portal enables this automatically, IaC deployments often do not.
   learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-use-azure-monitor#modify-api-logging-settings
 
+- id: OBS-005
+  area: Observability
+  title: Consumption instance without Application Insights
+  severity: medium
+  quickWin: true
+  recommendation: The Consumption tier cannot send request logs to Log Analytics. Connect Application Insights to see calls, errors and latency.
+  learnUrl: https://learn.microsoft.com/azure/api-management/api-management-howto-app-insights
+
 - id: USE-001
   area: Usage
   title: High rate of 429 responses
@@ -229,7 +237,7 @@
   title: Capacity close to the limit
   severity: medium
   quickWin: false
-  recommendation: Scale out or plan sizing for the target tier; capacity above 70% leaves little headroom.
+  recommendation: Check the trend over several hours, not short spikes. Add units or change tier when load stays above 60 to 70%, or above 40% with a single unit.
   learnUrl: https://learn.microsoft.com/azure/api-management/api-management-capacity
 
 - id: USE-003

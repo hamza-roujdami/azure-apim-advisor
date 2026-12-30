@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from assess import tiers
 from assess.modules.m05_usage import MAX_ROWS
 from assess.rules import SEVERITY_ORDER
 
@@ -227,7 +228,15 @@ def blind_spots(model: dict) -> list[tuple[str, str, str]]:
         name = i["name"]
         queries = mod(i, "05-usage").get("queries") or {}
         cfg = mod(i, "02-config-export")
-        if "callers" not in queries:
+        if tiers.family(mod(i, "01-inventory").get("sku")) == "consumption":
+            out.append(
+                (
+                    name,
+                    "The Consumption tier cannot send request logs to Log Analytics, so real callers and backend traffic are unknown.",
+                    "Look at the requests in Application Insights. This tool does not read them yet.",
+                )
+            )
+        elif "callers" not in queries:
             out.append(
                 (
                     name,
@@ -387,6 +396,7 @@ def api_rows(instances: list[dict], findings: list[dict], out_dir: Path | None =
             base_verdict = "blocker"
         requests = {r.get("ApiId"): r.get("requests", 0) for r in (usage.get("queries") or {}).get("topApis", [])}
         logged = bool((usage.get("queries") or {}).get("topApis"))
+        on_v2 = tiers.family(mod(inst, "01-inventory").get("sku")) == "v2"
         for a in cfg.get("apis", []):
             api_findings = [f for f in findings if f["instance"] == inst["name"] and f["asset"] == a["id"]]
             highs = [f for f in api_findings if f["severity"] == "high"]
@@ -394,8 +404,10 @@ def api_rows(instances: list[dict], findings: list[dict], out_dir: Path | None =
             unused = logged and a["id"] not in requests
             if unused:
                 wave = "confirm or retire"
+            elif on_v2:
+                wave = "already on v2"
             elif pv2 == "blocker":
-                wave = "stay on classic"
+                wave = "stay on current tier"
             elif highs or pv2 == "workaround":
                 wave = "wave 2"
             else:
@@ -430,7 +442,7 @@ def api_rows(instances: list[dict], findings: list[dict], out_dir: Path | None =
                     "consumers": ", ".join(who),
                     "findings": len(api_findings),
                     "highFindings": len(highs),
-                    "v2Verdict": pv2,
+                    "v2Verdict": "already on v2" if on_v2 else pv2,
                     "wave": wave,
                     "prerequisites": "; ".join(dict.fromkeys(prereq)),
                     "aigw": fit or {},

@@ -12,6 +12,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from assess import policy as pol
+from assess import tiers
 from assess.modules.m02_config import provider_for
 from assess.modules.m09_backends import entity_auth
 from assess.report.model import CONTEXT_QUESTIONS, FAMILY_LABEL, PILLARS, SCORING_NOTE, mod
@@ -57,7 +58,8 @@ FILL = {
     "not yet": "EDEDED",
     "wave 1": "C6EFCE",
     "wave 2": "FFE699",
-    "stay on classic": "F8CBAD",
+    "stay on current tier": "F8CBAD",
+    "already on v2": "C6EFCE",
     "confirm or retire": "EDEDED",
 }
 DISCLAIMER = (
@@ -190,7 +192,7 @@ def build(model: dict, path: str):
         "APIs",
         "AI APIs",
         "Known consumers",
-        "Recommended v2 tier",
+        "v2 option",
         "v2 readiness",
         "AI Gateway in region",
     ]
@@ -209,7 +211,7 @@ def build(model: dict, path: str):
     guide = [
         "Start with End to end: who calls each API, what is behind it, and what this run could not see.",
         "Part 1, assess and harden (sheets Instances to Coverage): inventory, consumers, APIs, backends, AI governance, security, drift, usage, and the Findings backlog.",
-        "Part 2, v2 upgrade: the right v2 tier per instance, classic (v1) vs v2 for your setup, the migration approach, and a plan per API and consumer.",
+        "Part 2, v2 upgrade (optional, for instances not on v2 yet): the matching v2 tier, what changes for your setup, the migration approach, and a plan per API and consumer.",
         "Part 3, Azure AI Gateway: your AI consumers and AI backends, and how they would fit the new managed AI gateway.",
         SCORING_NOTE,
     ]
@@ -674,7 +676,8 @@ def build(model: dict, path: str):
                 peak.get("hour"),
                 peak.get("requests"),
                 cap.get("avg"),
-                cap.get("max"),
+                cap.get("peak"),
+                cap.get("metric"),
             ]
         )
     r = table(
@@ -692,7 +695,8 @@ def build(model: dict, path: str):
             "Peak hour",
             "Peak requests",
             "Capacity avg %",
-            "Capacity max %",
+            "Busiest hour %",
+            "Capacity metric",
         ],
         totals,
         title="Traffic and capacity",
@@ -920,23 +924,31 @@ def _intro(ws, title: str, lines: list[str]) -> int:
 
 def _premium_v2_sheet(wb, model):
     ws = wb.create_sheet("v2 upgrade")
-    insts, apis, findings = model["instances"], model["apis"], model["findings"]
-    cons = ((model.get("consumers") or {}).get("data") or {}).get("consumers", [])
+    # Instances already on v2 have nothing to move.
+    insts = [i for i in model["instances"] if tiers.family(mod(i, "01-inventory").get("sku")) != "v2"]
+    names = {i["name"] for i in insts}
+    apis = [a for a in model["apis"] if a["instance"] in names]
+    findings = [f for f in model["findings"] if f["instance"] in names]
+    cons = [c for c in ((model.get("consumers") or {}).get("data") or {}).get("consumers", []) if c["instance"] in names]
+    if not insts:
+        _intro(ws, "Moving to a v2 tier", ["Every assessed instance already runs on a v2 tier. There is nothing to plan here."])
+        W(ws, [100])
+        return
     r = _intro(
         ws,
-        "Upgrade from classic (v1) to API Management v2",
+        "If you consider moving to a v2 tier",
         [
-            "Classic tiers (Developer, Basic, Standard, Premium) and v2 tiers (Basic v2, Standard v2, Premium v2) run on different platforms.",
-            "There is no in-place upgrade: you create the recommended v2 instance side by side, deploy the configuration, repoint consumers, then retire classic.",
+            "Optional: most findings can be fixed on the tier you have today. This sheet covers instances that are not on a v2 tier yet.",
+            "Classic and Consumption instances cannot be upgraded in place: you create a v2 instance side by side, deploy the configuration, repoint consumers, then retire the old one.",
             "Everything below is derived from what this assessment found in your instances. Source: " + V2_URL,
         ],
     )
 
     # 1. Recommended v2 tier
-    tiers = []
+    tier_rows = []
     for i in insts:
         inv, v = mod(i, "01-inventory"), (mod(i, "07-target-readiness").get("v2") or {})
-        tiers.append(
+        tier_rows.append(
             [
                 i["name"],
                 i["environment"],
@@ -951,10 +963,10 @@ def _premium_v2_sheet(wb, model):
         )
     r = table(
         ws,
-        ["Instance", "Env", "Classic today", "Units", "Region", "Recommended v2 tier", "Offered in region", "Why", "Readiness"],
-        tiers,
+        ["Instance", "Env", "Tier today", "Units", "Region", "Matching v2 tier", "Offered in region", "Why", "Readiness"],
+        tier_rows,
         start_row=r,
-        title="1. Recommended v2 tier",
+        title="1. Matching v2 tier",
         color_cols=(7, 9),
     )
 
@@ -967,8 +979,8 @@ def _premium_v2_sheet(wb, model):
             [
                 i["name"],
                 "Upgrade path",
-                "Classic instance",
-                "No in-place upgrade from classic; new instance side by side",
+                tiers.label(inv.get("sku")),
+                "No in-place upgrade; new instance side by side",
                 "Plan a side-by-side migration",
                 "check",
                 V2_URL,
@@ -1030,7 +1042,7 @@ def _premium_v2_sheet(wb, model):
                         "ok": "Not in use: no impact",
                         "check": "Confirm with the team",
                         "workaround": "Plan the replacement",
-                        "blocker": "Keep on classic or redesign",
+                        "blocker": "Keep on the current tier or redesign",
                     }[x["verdict"]],
                     x["verdict"],
                     x["learnUrl"],
@@ -1038,10 +1050,10 @@ def _premium_v2_sheet(wb, model):
             )
     r = table(
         ws,
-        ["Instance", "Capability", "Classic today (found)", "v2", "What it means for you", "Verdict", "Learn more"],
+        ["Instance", "Capability", "Today (found)", "v2", "What it means for you", "Verdict", "Learn more"],
         rows,
         start_row=r,
-        title="2. Classic (v1) vs v2, for your instances",
+        title="2. Today vs v2, for your instances",
         color_cols=(6,),
         link_cols=(7,),
     )
@@ -1065,7 +1077,7 @@ def _premium_v2_sheet(wb, model):
             "2",
             "Put configuration in source control",
             ("Git configuration in use; " if git else "") + f"{drift_rows} drift row(s) between environments. "
-            "Run `apiops extract` (APIOps CLI, https://github.com/Azure/apiops-cli) on the classic instance, review the artifacts in Git, "
+            "Run `apiops extract` (APIOps CLI, https://github.com/Azure/apiops-cli) on the current instance, review the artifacts in Git, "
             "then publish them to the v2 instance from a pipeline",
             "to do",
         ],
@@ -1073,7 +1085,7 @@ def _premium_v2_sheet(wb, model):
         [
             "4",
             "Re-grant the gateway identity",
-            f"The v2 instance gets a new managed identity. The classic identity holds {grants} role assignment(s) "
+            f"The v2 instance gets a new managed identity. The current identity holds {grants} role assignment(s) "
             "(Key Vault, Foundry, storage...) that must be granted again before configuration is published",
             "to do" if grants else "done",
         ],
@@ -1094,8 +1106,8 @@ def _premium_v2_sheet(wb, model):
         ],
         [
             "9",
-            "Cut over and retire classic",
-            f"{domains} custom domain(s): keep the same host name to avoid client changes; retire classic after validation",
+            "Cut over and retire the old instance",
+            f"{domains} custom domain(s): keep the same host name to avoid client changes; retire the old instance after validation",
             "to do",
         ],
     ]
@@ -1129,7 +1141,7 @@ def _premium_v2_sheet(wb, model):
     )
     r = table(
         ws,
-        ["Instance", "Role held by the classic identity", "Scope type", "Scope", "Action"],
+        ["Instance", "Role held by the current identity", "Scope type", "Scope", "Action"],
         [
             [i["name"], g["role"], g["scopeType"], g["scopeName"], "Grant the same role to the v2 instance identity"]
             for i in insts
@@ -1206,7 +1218,7 @@ def _ai_gateway_sheet(wb, model):
         "Open the door to Azure AI Gateway",
         [
             "Azure AI Gateway is a managed gateway for AI workloads: consumers (AI apps, agents, coding agents) on one side,",
-            "AI backends (model providers, MCP servers and APIs, agents) on the other. REST APIs stay on API Management (classic hardened or v2).",
+            "AI backends (model providers, MCP servers and APIs, agents) on the other. REST APIs stay on API Management.",
             ("This sheet assesses the AI part of your gateway as a candidate for that move. Source: " + AIGW_URL)
             if ai
             else "No AI workloads were found on the assessed instances: Azure AI Gateway is not relevant today.",
