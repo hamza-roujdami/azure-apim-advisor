@@ -44,7 +44,7 @@ agent. Creating agents needs the **Foundry User** role on the Foundry account.
 - `second-region` hosts App Service and the VMs, for subscriptions without quota in the first region. If a VM size has no
   capacity, change `vmSize` in `infra/callers.bicep`.
 - For the 29 December 2026 test, the steps of `deploy.sh` were run one by one, not as a single script.
-- `lab/agents/hosted/orders-hosted-agent` is an azd project based on the Foundry sample *Connected model*. Its
+- `lab/agents/hosted/orders-hosted-agent` is an azd project based on the Foundry sample *Connected model* (MIT, see its `LICENSE`). Its
   model reference is `apim-prod-models/gpt-4.1-mini`, so every call goes through the gateway.
 - Some tenants enforce Entra-only auth on Foundry; the lab uses managed identity from the gateway to Foundry.
 - Not covered yet: A2A agent APIs, unified model APIs, private endpoints and internal VNet mode.

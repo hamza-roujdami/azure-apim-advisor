@@ -216,7 +216,12 @@ Fixing findings, changing or deploying gateways, and running migrations.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). No license has been chosen yet; contact the owner before reuse.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE). The lab's hosted agent is based on a Microsoft Foundry sample, also under the
+[MIT license](lab/agents/hosted/orders-hosted-agent/LICENSE).
 
 ## References
 
