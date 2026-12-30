@@ -8,8 +8,14 @@ If your instance already runs on a v2 tier, the **v2 upgrade** sheet doesn't app
 [changed in place](https://learn.microsoft.com/azure/api-management/upgrade-and-scale), and so can the classic tiers among
 themselves. Going from classic or Consumption to v2 always means a new instance.
 
-The **v2 upgrade** and **Azure AI Gateway** sheets tell you whether either one makes sense, what would block it, and
-what to fix first. The toolkit does not run the migration.
+After an assessment, write the move options file. It uses the collected data and doesn't call Azure:
+
+```bash
+python -m assess report --out out --move-options
+```
+
+`out/apim-move-options.xlsx` has two sheets, **v2 upgrade** and **Azure AI Gateway**. They tell you whether either one
+makes sense, what would block it, and what to fix first. The toolkit does not run the migration.
 
 ## How the v2 tier is chosen
 
@@ -27,7 +33,7 @@ flagged as workarounds or blockers, with the evidence and the Learn page.
 
 ## What Microsoft provides for the move, and how this toolkit uses it
 
-| From Microsoft | What it says or does | In the workbook |
+| From Microsoft | What it says or does | In this toolkit |
 | --- | --- | --- |
 | [v2 tiers FAQ](https://learn.microsoft.com/azure/api-management/v2-service-tiers-overview#frequently-asked-questions) | No in-place upgrade and no automated tool from classic to v2: create a v2 instance side by side | Migration approach is side by side, step by step |
 | [APIOps CLI](https://github.com/Azure/apiops-cli) (`apiops extract`, then publish) | Extracts configuration from one instance and publishes it to another through Git | Step 2 of the migration approach; drift tells you what to reconcile first |
@@ -40,5 +46,5 @@ flagged as workarounds or blockers, with the evidence and the Learn page.
 
 The [Azure AI Gateway plugin](https://github.com/Azure/aigateway) includes `migrate-apim`, which inventories AI
 workloads and plans their move to Azure AI Gateway. Add `--migrate-apim <path>/tools/migrate-apim` to also run
-its read-only `collect`; the APIs sheet then shows Microsoft's classification next to ours. It is optional.
+its read-only `collect`; the Azure AI Gateway sheet then shows Microsoft's classification next to ours. It is optional.
 Its output keeps non-secret named values verbatim, so this toolkit redacts every named-value value in it before saving.

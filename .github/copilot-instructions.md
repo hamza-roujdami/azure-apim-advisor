@@ -6,7 +6,8 @@ use the `azure-apim-advisor` skill in `.agents/skills/`.
 ## Project purpose
 
 This repository assesses Azure API Management instances on any tier and produces an Excel workbook
-(end-to-end view, findings, and optional v2 and Azure AI Gateway sheets), a Markdown summary and JSON findings.
+(summary, findings, end-to-end view), a Markdown summary and JSON findings. A second workbook, for v2 and
+Azure AI Gateway, is written only with `--move-options`.
 The assessment is read-only: it must not create, update or delete Azure resources, or expose secret values.
 
 ## Technology and layout

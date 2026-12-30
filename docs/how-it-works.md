@@ -32,6 +32,7 @@ The Consumption tier can't send these logs.
 
 On 29 December 2026 with version 0.3.0, against three live **classic** instances in our lab: Dev (Developer), UAT (Basic)
 and Prod (Standard). Version 0.4.0 added the other tiers and is tested with fictional data.
+Version 0.5.0 made the workbook shorter, and was checked by rebuilding it from the data of the same live run.
 
 | What | Result |
 | --- | --- |

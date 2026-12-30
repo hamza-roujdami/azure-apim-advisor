@@ -1,4 +1,4 @@
-"""Turn module JSON files into one assessment model: findings, scores, targets and waves.
+"""Turn module JSON files into one assessment model: issues, consumers, APIs, backends and blind spots.
 
 Reads only out/**.json. Makes no calls to Azure.
 """
@@ -9,18 +9,12 @@ import json
 from pathlib import Path
 
 from assess import tiers
+from assess.modules.m02_config import api_policy_xml
+from assess.modules.m03_ai_policy import caller_auth
 from assess.modules.m05_usage import MAX_ROWS
 from assess.rules import SEVERITY_ORDER
 
 AI_FAMILIES = {"proxiedModelApi", "unifiedModelApi", "mcp", "a2a"}
-PILLARS = {
-    "Security": {"Security", "Identity", "Consumers"},
-    "AI governance": {"AI governance"},
-    "Reliability": {"Reliability", "Usage"},
-    "Observability": {"Observability"},
-    "Consistency": {"Consistency"},
-}
-WEIGHT = {"high": 15, "medium": 7, "low": 3, "info": 0}
 VERDICT_RANK = {"ok": 0, "check": 1, "workaround": 2, "blocker": 3}
 FAMILY_LABEL = {
     "rest": "REST API",
@@ -30,27 +24,22 @@ FAMILY_LABEL = {
     "a2a": "A2A agent",
 }
 
-SCORING_NOTE = (
-    "Score per pillar = 100 minus a penalty per distinct rule broken (high 15, medium 7, low 3, info 0), "
-    "increased by 25% for each extra occurrence up to double. Overall = average of pillars. "
-    "Readiness findings are not scored: they describe the move, not the health. "
-    "n/a means the instance could not be read: see the Coverage sheet."
-)
 
-CONTEXT_QUESTIONS = [
-    ("Business", "Which business services depend on this gateway, and how critical are they?"),
-    ("Business", "What availability (SLA) and recovery targets (RTO, RPO) apply?"),
-    ("Consumers", "Who are the main API and AI consumers (teams, apps, agents, partners)?"),
-    ("Consumers", "Do any clients rely on specific TLS versions, ciphers or client certificates?"),
-    ("Growth", "What growth in traffic or token usage do you expect in the next 12 months?"),
-    ("Constraints", "Which regions are allowed, and are there data-residency requirements?"),
-    ("Constraints", "Which compliance or security standards apply (for example ISO 27001, PCI DSS, local regulations)?"),
-    ("Operations", "How is configuration deployed today (portal, scripts, APIOps, Terraform, Bicep)?"),
-    ("Operations", "Do you use backup and restore, built-in analytics, or developer portal reports?"),
-    ("Operations", "What change windows and approval steps apply to gateway changes?"),
-    ("AI", "Which model providers are approved, and are there per-team token budgets?"),
-    ("AI", "Do agents call the gateway with their own Microsoft Entra identity, or with shared keys?"),
-]
+UNKNOWN_CALLERS = "(unknown callers)"
+SIGN_IN = {
+    "entra": "token (Entra ID or JWT)",
+    "subscriptionKey": "subscription key",
+    "anonymous": "none found",
+    "managedIdentity": "managed identity",
+    "literalKey": "key written in the backend",
+    "policyHeader": "key set in a policy",
+    "none": "none found",
+}
+
+
+def sign_in(value: str) -> str:
+    """Plain words for the sign-in codes used in the module files."""
+    return SIGN_IN.get(value, value)
 
 
 def _load(path: Path) -> dict | None:
@@ -79,16 +68,13 @@ def load(out_dir: str | Path) -> dict:
     findings.sort(key=lambda x: (SEVERITY_ORDER.get(x["severity"], 9), x["instance"], x["ruleId"], x["asset"]))
 
     model = {"run": run, "instances": instances, "drift": drift, "consumers": consumers, "backends": backends, "findings": findings}
-    model["scores"] = {
-        i["name"]: scores([f for f in findings if f["instance"] == i["name"]])
-        if readable(i)
-        else dict.fromkeys([*PILLARS, "Overall"], "n/a")
-        for i in instances
-    }
     model["apis"] = api_rows(instances, findings, out, (consumers or {}).get("data") or {})
     model["flow"] = flow_rows(model)
     model["visibility"] = visibility_rows(model)
     model["blindSpots"] = blind_spots(model)
+    model["issues"] = issue_rows(findings)
+    model["consumerRows"] = consumer_rows(model)
+    model["backendRows"] = backend_rows(model)
     return model
 
 
@@ -101,22 +87,6 @@ def mod(instance: dict, key: str) -> dict:
 def readable(instance: dict) -> bool:
     """False when the inventory or configuration is missing: no findings then means unknown, not healthy."""
     return all((instance["modules"].get(m) or {}).get("status") == "ok" for m in ("01-inventory", "02-config-export"))
-
-
-def scores(findings: list[dict]) -> dict:
-    result = {}
-    for pillar, areas in PILLARS.items():
-        by_rule: dict[str, list[dict]] = {}
-        for f in findings:
-            if f["area"] in areas:
-                by_rule.setdefault(f["ruleId"], []).append(f)
-        penalty = 0.0
-        for items in by_rule.values():
-            w = WEIGHT.get(items[0]["severity"], 0)
-            penalty += min(2 * w, w * (1 + 0.25 * (len(items) - 1)))
-        result[pillar] = max(0, round(100 - penalty))
-    result["Overall"] = round(sum(result[p] for p in PILLARS) / len(PILLARS))
-    return result
 
 
 def _global(model: dict, key: str) -> dict:
@@ -195,7 +165,117 @@ def flow_rows(model: dict) -> list[dict]:
                     "status": "bypasses the gateway",
                 }
             )
-    return rows
+        elif c["instance"] and not c["apis"]:
+            rows.append(
+                {
+                    "instance": c["instance"],
+                    "environment": "",
+                    "consumer": c["consumer"],
+                    "identifiedBy": c["type"],
+                    "network": [],
+                    "api": "(not identified)",
+                    "familyLabel": "",
+                    "backend": [],
+                    "backendKind": [],
+                    "azureResource": [],
+                    "uses": [],
+                    "status": "set up to call; API not identified",
+                }
+            )
+    # Real calls first, then what is only configured, then the APIs nobody calls.
+    return sorted(rows, key=lambda r: (r["consumer"] == "(none found)", -(r.get("requests") or 0)))
+
+
+def issue_rows(findings: list[dict]) -> list[dict]:
+    """One row per issue: the same rule on many APIs or instances is one thing to decide and fix."""
+    groups: dict[tuple, list[dict]] = {}
+    for f in findings:
+        if f["area"] != "Readiness":  # about a move, not about the health of the gateway
+            groups.setdefault((f["ruleId"], f["recommendation"], f["fix"]), []).append(f)
+    rows = []
+    for items in groups.values():
+        worst = min(items, key=lambda f: SEVERITY_ORDER.get(f["severity"], 9))
+        by_instance: dict[str, list[str]] = {}
+        for f in items:
+            by_instance.setdefault(f["instance"], []).append(f["asset"])
+        where = [n + (f" ({len(a)}): {_some(sorted(a))}" if any(a) else "") for n, a in sorted(by_instance.items())]
+        rows.append({**worst, "count": len(items), "where": where, "quickWin": any(f["quickWin"] for f in items)})
+    return sorted(rows, key=lambda r: (SEVERITY_ORDER.get(r["severity"], 9), not r["quickWin"], -r["count"], r["ruleId"]))
+
+
+def consumer_rows(model: dict) -> list[dict]:
+    """One row per consumer and instance. Callers nobody can name share one row: an IP address is not a consumer."""
+    known = {(c["instance"], c["consumer"]): c for c in _global(model, "consumers").get("consumers", [])}
+    rows: dict[tuple, dict] = {}
+    unknown: dict[str, set] = {}
+    for x in model["flow"]:
+        if x["consumer"] == "(none found)":
+            continue
+        if x["identifiedBy"] == "Unknown":
+            unknown.setdefault(x["instance"], set()).add(x["consumer"])
+            x = {**x, "consumer": UNKNOWN_CALLERS}
+        k = known.get(("" if x["instance"] == "(none)" else x["instance"], x["consumer"]), {})
+        r = rows.setdefault(
+            (x["instance"], x["consumer"]),
+            {
+                "instance": x["instance"],
+                "consumer": x["consumer"],
+                "identifiedBy": x["identifiedBy"],
+                "location": k.get("location", ""),
+                "auth": k.get("auth") or ("subscription key" if x["identifiedBy"] == "Subscription key" else ""),
+                "network": [],
+                "apis": [],
+                "requests": None,
+                "errors4xx": None,
+                "lastSeen": "",
+                "status": x["status"],
+            },
+        )
+        r["apis"] += [x["api"]] if x["api"] and x["api"] not in r["apis"] else []
+        r["network"] += [n for n in x["network"] if n not in r["network"]]
+        if x.get("requests") is not None:
+            r["requests"] = (r["requests"] or 0) + x["requests"]
+            r["errors4xx"] = (r["errors4xx"] or 0) + x["errors4xx"]
+            r["lastSeen"] = max(r["lastSeen"], x["lastSeen"])
+            r["status"] = "calls seen"
+    for r in rows.values():
+        if r["consumer"] == UNKNOWN_CALLERS:
+            r["location"] = f"{len(unknown[r['instance']])} caller(s), listed in End to end"
+    return sorted(rows.values(), key=lambda r: (r["instance"], -(r["requests"] or 0), r["consumer"]))
+
+
+def backend_rows(model: dict) -> list[dict]:
+    """One row per backend host and instance, with the APIs that use it."""
+    rows: dict[tuple, dict] = {}
+    for b in _global(model, "backends").get("backends", []):
+        if b["source"] == "MCP tools from a REST API":  # the REST API has its own backend row
+            continue
+        r = rows.setdefault(
+            (b["instance"], b["host"], b["role"]),
+            {
+                "instance": b["instance"],
+                "host": b["host"] or "(address not known)",
+                "kind": b["kind"],
+                "azureResource": b["azureResource"],
+                "role": b["role"],
+                "apis": [],
+                "auth": [],
+                "models": [],
+                "requests": None,
+                "noAnswer": None,
+                "errors5xx": None,
+                "r429": None,
+                "p95Ms": None,
+            },
+        )
+        for key, values in (("apis", [b["api"]]), ("auth", [b["auth"]]), ("models", b["modelsUsed"] or b["modelsAvailable"] or [])):
+            r[key] += [v for v in values if v and v not in r[key]]
+        for key in ("requests", "noAnswer", "errors5xx", "r429"):
+            if b.get(key) is not None:
+                r[key] = (r[key] or 0) + b[key]
+        if b.get("p95Ms") is not None:
+            r["p95Ms"] = max(r["p95Ms"] or 0, b["p95Ms"])
+    return sorted(rows.values(), key=lambda r: (r["instance"], -(r["requests"] or 0), r["host"]))
 
 
 def visibility_rows(model: dict) -> list[dict]:
@@ -297,7 +377,7 @@ def blind_spots(model: dict) -> list[tuple[str, str, str]]:
             out.append(
                 (
                     name,
-                    f"{no_api['requests']} calls from {no_api.get('callers')} address(es) matched no API. They are not in the tables below.",
+                    f"{no_api['requests']} calls from {no_api.get('callers')} address(es) matched no API. They are not in the End to end sheet.",
                     "Usually wrong URLs or internet scanning. If you don't expect them, consider a web application firewall in front.",
                 )
             )
@@ -405,14 +485,14 @@ def api_rows(instances: list[dict], findings: list[dict], out_dir: Path | None =
         base_verdict = max((r["verdict"] for r in shared if r["verdict"] != "check"), key=VERDICT_RANK.get, default="ok")
         if (rdy.get("v2") or {}).get("regionAvailable") is False:
             base_verdict = "blocker"
-        requests = {r.get("ApiId"): r.get("requests", 0) for r in (usage.get("queries") or {}).get("topApis", [])}
+        traffic = {r.get("ApiId"): r for r in (usage.get("queries") or {}).get("topApis", [])}
         logged = bool((usage.get("queries") or {}).get("topApis"))
         on_v2 = tiers.family(mod(inst, "01-inventory").get("sku")) == "v2"
         for a in cfg.get("apis", []):
             api_findings = [f for f in findings if f["instance"] == inst["name"] and f["asset"] == a["id"]]
             highs = [f for f in api_findings if f["severity"] == "high"]
             pv2 = "blocker" if a["id"] in on_shgw else base_verdict
-            unused = logged and a["id"] not in requests
+            unused = logged and a["id"] not in traffic
             if unused:
                 wave = "confirm or retire"
             elif on_v2:
@@ -433,6 +513,7 @@ def api_rows(instances: list[dict], findings: list[dict], out_dir: Path | None =
             )
             r = ai.get(a["id"], {})
             fit = fits.get(a["id"])
+            seen = traffic.get(a["id"], {})
             rows.append(
                 {
                     "instance": inst["name"],
@@ -447,9 +528,12 @@ def api_rows(instances: list[dict], findings: list[dict], out_dir: Path | None =
                     "operations": len(a.get("operations", [])),
                     "products": ", ".join(a.get("products") or []),
                     "subscriptionRequired": a["subscriptionRequired"],
-                    "callerAuth": r.get("callerAuth") or ("subscriptionKey" if a["subscriptionRequired"] else "anonymous"),
-                    "backendAuth": r.get("backendAuth", ""),
-                    "requests": requests.get(a["id"], 0 if logged else None),
+                    "callerAuth": sign_in(r.get("callerAuth") or caller_auth(a, api_policy_xml(a, cfg["policies"]))),
+                    "backendAuth": sign_in(r.get("backendAuth", "")),
+                    "requests": seen.get("requests", 0 if logged else None),
+                    "errors5xx": seen.get("e5xx"),
+                    "r429": seen.get("r429"),
+                    "p95Ms": seen.get("p95Ms"),
                     "consumers": ", ".join(who),
                     "findings": len(api_findings),
                     "highFindings": len(highs),

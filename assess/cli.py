@@ -238,7 +238,7 @@ def scrub_migrate_apim(path: Path) -> int:
 
 
 def cmd_report(args) -> int:
-    from assess.report import markdown, model, workbook
+    from assess.report import markdown, model, move_options, workbook
 
     out = Path(args.out)
     m = model.load(out)
@@ -246,7 +246,10 @@ def cmd_report(args) -> int:
     (out / "report.md").write_text(markdown.build(m))
     xlsx = out / "apim-assessment.xlsx"
     workbook.build(m, str(xlsx))
-    log(f"Report: {xlsx} ({len(m['findings'])} findings)")
+    log(f"Report: {xlsx} ({len(m['issues'])} issues)")
+    if args.move_options:
+        move_options.build(m, str(out / "apim-move-options.xlsx"))
+        log(f"Move options: {out / 'apim-move-options.xlsx'}")
     return 0
 
 
@@ -264,5 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     b = sub.add_parser("report", help="Rebuild the report from existing out/ JSON (no Azure calls)")
     b.add_argument("--out", default="out")
     b.set_defaults(fn=cmd_report)
+    for command in (r, b):
+        command.add_argument("--move-options", action="store_true", help="Also write apim-move-options.xlsx (v2 tiers, Azure AI Gateway)")
     args = p.parse_args(argv)
     return args.fn(args)

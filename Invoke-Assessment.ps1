@@ -5,6 +5,7 @@
 .DESCRIPTION
   Runs every module for every instance in config/instances.yaml and writes
   out/apim-assessment.xlsx, out/report.md and out/findings.json.
+  Add -MoveOptions to also write out/apim-move-options.xlsx (v2 tiers, Azure AI Gateway).
   Nothing is written to Azure. Secret values it recognises are never written to the output.
 .EXAMPLE
   ./Invoke-Assessment.ps1
@@ -16,7 +17,8 @@ param(
     [string]$Out = "out",
     [string[]]$Modules = @(),
     [string]$MigrateApim = "",
-    [switch]$ReportOnly
+    [switch]$ReportOnly,
+    [switch]$MoveOptions
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,12 +35,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 if ($ReportOnly) {
-    & $python.Source -m assess report --out $Out
+    $argsList = @("-m", "assess", "report", "--out", $Out)
 } else {
     if (-not (Test-Path $Config)) { throw "Config not found: $Config. Copy config/instances.sample.yaml to $Config and edit it." }
     $argsList = @("-m", "assess", "run", "--config", $Config, "--out", $Out)
     if ($Modules.Count -gt 0) { $argsList += @("--modules", ($Modules -join ",")) }
     if ($MigrateApim) { $argsList += @("--migrate-apim", $MigrateApim) }
-    & $python.Source @argsList
 }
+if ($MoveOptions) { $argsList += "--move-options" }
+& $python.Source @argsList
 exit $LASTEXITCODE

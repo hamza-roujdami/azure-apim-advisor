@@ -28,7 +28,8 @@ To **run an assessment** for the user, use the `azure-apim-advisor` skill (`.age
 - `assess/tiers.py`: tier families and what each tier supports. Never assume classic; check here before adding a rule.
 - `assess/estate.py`: names the Azure resources behind client IPs and backend hosts (ARM GET only).
 - `rules/*.yaml`: titles, severities, recommendations, fixes and Learn links.
-- `assess/report/`: assessment model, Excel workbook, summary markdown.
+- `assess/report/`: assessment model, Excel workbook, summary markdown, optional move options workbook. Keep the main
+  workbook short: a sheet or column must help the reader decide something.
 - `lab/`: Bicep, scripts and agents for the test lab (writes to Azure).
 
 ## Checks before finishing a change

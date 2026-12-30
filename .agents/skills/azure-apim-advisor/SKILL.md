@@ -33,17 +33,21 @@ A run takes a few minutes per instance. Modules that cannot run are marked `skip
 ## 3. Check coverage before concluding
 
 Read `out/run.json` and the **Coverage** sheet (or each `out/<instance>/*.json` `status`). A skipped module means
-"unknown", not "no issue". A score of `n/a` means the instance could not be read. Explain missing roles using `docs/access.md`.
+"unknown", not "no issue". *Not read* in the Summary means the instance could not be read. Explain missing roles using `docs/access.md`.
 
 ## 4. Explain the result
 
 The deliverable is `out/apim-assessment.xlsx`. Use `out/findings.json` and `out/report.md` as sources.
 
-Start with the **End to end** sheet: who calls each API, what is behind it, and the blind spots. Say which matches
+Start with the **End to end** sheet: who calls each API, what is behind it, and the blind spots in Coverage. Say which matches
 are *likely* rather than confirmed. Then cover:
 
-1. **Assess and harden**: scores per instance, high findings, quick wins, consumers that bypass the gateway or use keys.
-2. **v2 upgrade** (skip it for instances already on v2; optional for the others): matching v2 tier per instance and why, readiness, blockers and workarounds, network plan, waves per API, consumers to repoint.
+1. **Assess and harden**: the Summary, the high issues in Findings, quick wins, consumers that bypass the gateway or use keys.
+
+Only when the user considers a move, run `.venv/bin/python -m assess report --out out --move-options` (no Azure calls)
+and explain `out/apim-move-options.xlsx`:
+
+2. **v2 upgrade** (skip it for instances already on v2): matching v2 tier per instance and why, readiness, blockers and workarounds, network plan, waves per API, consumers to repoint.
 3. **Azure AI Gateway**: only if AI workloads exist; region availability, AI consumers, AI backends, fit per workload.
 
 Quote evidence and the Learn link from each finding. Do not invent findings that are not in the output.
@@ -51,7 +55,7 @@ Quote evidence and the Learn link from each finding. Do not invent findings that
 ## 5. Help act on it (without touching Azure)
 
 - Draft policy or configuration changes from a finding's `fix` field, for the user to review and apply.
-- Turn findings into backlog items (the Findings sheet has Owner, Status and Decision columns).
+- Turn findings into backlog items (the Findings sheet has one row per issue, with Owner and Status columns).
 - To rebuild the workbook without calling Azure: `.venv/bin/python -m assess report --out out`.
 
 ## Rules for changing this repository

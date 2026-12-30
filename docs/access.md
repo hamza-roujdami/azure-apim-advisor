@@ -24,7 +24,7 @@ group for the API Management reads; metrics then need `Monitoring Reader` on eac
 | Reader | Subscription | Defender for APIs, v2 and Azure AI Gateway region availability, Azure Advisor, role assignments of the gateway identity, consumer discovery (Foundry connections, Container Apps, and VMs, AKS, App Service, public IPs and VNets to name client IPs), backend names and model deployments |
 | Foundry User (formerly Azure AI User) | Foundry accounts that host agents | Reads agent definitions to see which agents call the gateway, and which bypass it |
 
-Without them, those checks show `unknown` or appear under *Blind spots* on the End to end sheet; the run continues.
+Without them, those checks show `unknown` or appear in the Coverage sheet; the run continues.
 Consumer and backend discovery scans the subscriptions of the assessed instances, plus any listed under
 `consumerSubscriptions` in `instances.yaml`.
 

@@ -1,4 +1,5 @@
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -115,11 +116,57 @@ def test_no_secret_in_outputs(out):
 
 def test_workbook_sheets(out):
     wb = load_workbook(out / "apim-assessment.xlsx")
-    assert wb.sheetnames[-2:] == ["v2 upgrade", "Azure AI Gateway"]
-    assert {"End to end", "Consumers", "Backends", "Findings", "Coverage"} <= set(wb.sheetnames)
-    fsheet = wb["Findings"]
-    assert fsheet.max_row == len(findings(out)) + 1
-    assert all(str(c.value).startswith("https://") for c in fsheet["L"][1:])
+    assert wb.sheetnames == [
+        "Summary",
+        "Findings",
+        "End to end",
+        "Consumers",
+        "APIs",
+        "Backends",
+        "AI workloads",
+        "Instances",
+        "Drift",
+        "Coverage",
+        "Finding details",
+    ]
+    assert not (out / "apim-move-options.xlsx").exists()
+    health = [f for f in findings(out) if f["area"] != "Readiness"]
+    issues = list(wb["Findings"].iter_rows(min_row=2, values_only=True))
+    assert len(issues) == len({f["ruleId"] for f in health})  # one row per issue, however many APIs it affects
+    assert sum(r[3] for r in issues) == len(health) == wb["Finding details"].max_row - 1
+    assert all(r[8].startswith("https://") for r in issues)
+
+
+def test_move_options_are_a_separate_file(out, tmp_path):
+    shutil.copytree(out, tmp_path / "out")
+    assert cli.main(["report", "--out", str(tmp_path / "out"), "--move-options"]) == 0
+    wb = load_workbook(tmp_path / "out" / "apim-move-options.xlsx")
+    assert wb.sheetnames == ["v2 upgrade", "Azure AI Gateway"]
+
+
+def test_consumers_and_backends_are_listed_once(out):
+    from assess.report.model import load
+    from assess.report.workbook import _policies
+
+    m = load(out)
+    consumers = [(c["instance"], c["consumer"]) for c in m["consumerRows"]]
+    assert len(consumers) == len(set(consumers)) and "(none found)" not in {c for _, c in consumers}
+    known = {c["consumer"] for c in m["consumers"]["data"]["consumers"] if c["type"] != "Foundry connection"}
+    shown = " ".join(c for _, c in consumers) + " ".join(n for c in m["consumerRows"] for n in c["network"])
+    assert [k for k in known if k not in shown] == []
+    assert ("apim-contoso-prod", "(unknown callers)") in consumers and "unattributed" not in shown
+    assert m["flow"][0]["requests"] and m["flow"][-1]["consumer"] == "(none found)"
+    backends = [(b["instance"], b["host"], b["role"]) for b in m["backendRows"]]
+    assert len(backends) == len(set(backends))
+    cfg = {
+        "policies": {
+            "api:chat": "<rate-limit />",
+            "op:chat/get": "<cors />",
+            "api:chat-v2": "<quota />",
+            "op:chat-v2/get": "<mock-response />",
+        }
+    }
+    assert _policies(cfg, "api:chat") == ["cors", "rate-limit"]
 
 
 def test_targets(out):
@@ -231,9 +278,10 @@ def test_end_to_end_view(out):
 def test_summary_columns_line_up(out):
     ws = load_workbook(out / "apim-assessment.xlsx")["Summary"]
     head = [c.value for c in ws[6]]
+    assert ws["A5"].value == "Your instances"
     prod = next(row for row in ws.iter_rows(min_row=7, values_only=True) if row[0] == "apim-contoso-prod")
     row = dict(zip(head, prod, strict=True))
-    assert row["v2 option"] == "Premium v2" and row["AI Gateway in region"] in ("yes", "no")
+    assert row["Tier"] == "Premium" and row["Assessed"] == "yes" and row["Requests"] > 0
 
 
 def test_estate_lookup_failure_does_not_stop_the_run(tmp_path, monkeypatch):
@@ -370,9 +418,9 @@ def test_v2_instance_is_not_told_to_move_to_v2(tmp_path, monkeypatch):
     assert "Standard v2 tier" in found["REL-003"]["evidence"]
     assert not {r for r in found if r.startswith("RDY-") and not r.startswith("RDY-AIGW")}
     assert {a["wave"] for a in model["apis"]} <= {"already on v2", "confirm or retire"}
-    wb = load_workbook(tmp_path / "out" / "apim-assessment.xlsx")
+    assert cli.main(["report", "--out", str(tmp_path / "out"), "--move-options"]) == 0
+    wb = load_workbook(tmp_path / "out" / "apim-move-options.xlsx")
     assert "already runs on a v2 tier" in wb["v2 upgrade"]["A2"].value
-    assert "already on Standard v2" in [c.value for c in wb["Summary"][7]]
 
 
 def test_consumption_instance(tmp_path, monkeypatch):
@@ -407,6 +455,7 @@ def test_token_limit_advice_on_consumption():
 
 def test_unreadable_instance_is_not_reported_as_healthy(tmp_path, monkeypatch, capsys):
     from assess.report.model import load
+    from assess.report.workbook import summary_rows
 
     FakeAzure.data = all_fixtures()
     monkeypatch.setattr(cli, "ReadOnlyAzure", FakeAzure)
@@ -419,6 +468,17 @@ def test_unreadable_instance_is_not_reported_as_healthy(tmp_path, monkeypatch, c
 
     assert run(good + typo, "some") == 0
     assert "not assessed: apim-typo" in capsys.readouterr().err
-    scores = load(tmp_path / "some")["scores"]
-    assert scores["apim-typo"]["Overall"] == "n/a" and scores["apim-contoso-dev"]["Overall"] != "n/a"
+    rows = {r["Instance"]: r for r in summary_rows(load(tmp_path / "some"))}
+    assert (rows["apim-typo"]["Assessed"], rows["apim-typo"]["High issues"]) == ("not read", "unknown")
+    assert rows["apim-contoso-dev"]["High issues"] > 0
     assert run(typo, "none") == 1
+
+
+def test_token_validation_on_a_rest_api_is_shown():
+    from assess.report.model import api_rows
+
+    api = {"id": "orders", "name": "Orders", "path": "o", "family": "rest", "subscriptionRequired": True}
+    policies = {"api:orders": '<inbound><validate-jwt header-name="Authorization" /></inbound>'}
+    config = {"status": "ok", "data": {"apis": [api, {**api, "id": "open", "subscriptionRequired": False}], "policies": policies}}
+    rows = api_rows([{"name": "a", "environment": "dev", "modules": {"02-config-export": config}}], [])
+    assert [r["callerAuth"] for r in rows] == ["token (Entra ID or JWT)", "none found"]

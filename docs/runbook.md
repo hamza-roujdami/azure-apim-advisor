@@ -29,21 +29,29 @@ read: ARM GET, Log Analytics queries, and (with the Foundry User role) reading F
 
 ## Go through the workbook with your team
 
-1. **Coverage** first: anything `skipped` is unknown, not fine. Fix roles and re-run if needed.
-2. **Summary**: scores, high findings, quick wins.
-3. **End to end**: who calls each API and what is behind it. Go through the blind spots with the team first.
-4. **Consumers, APIs, Backends, Policies**: confirm with the team that the inventory is right. Unknown callers
-   need a name.
-5. **Findings**: agree owners and status in the sheet; it becomes your backlog.
-6. **v2 upgrade** (only for instances not on v2 yet, and optional): the matching v2 tier and why, what blocks or needs a workaround, the step-by-step approach.
-7. **Azure AI Gateway**: only if you run AI workloads.
-8. **Context**: fill in the questions together; answers can change the target.
+1. **Summary**: the state of each instance, and the ten issues to look at first.
+2. **Coverage**: what this run could not see. Fix missing roles and run again if needed.
+3. **End to end**: who calls each API and what is behind it. Confirm it with the API owners. Unknown callers need a name.
+4. **Findings**: one row per issue. Agree an owner and a status: it becomes your backlog. **Finding details** has the
+   evidence for each affected item.
+5. **AI workloads**: only if AI models or MCP servers run behind the gateway.
+
+The other sheets (Consumers, APIs, Backends, Instances, Drift) are there to look things up.
+
+Some facts are not in Azure. Ask your team:
+
+- Which business services depend on this gateway, and what availability do they need?
+- Who owns each consumer, and what growth do you expect?
+- Which compliance, data residency or network rules apply?
+- How is configuration deployed today: portal, scripts, APIOps, Terraform or Bicep?
+- Which AI model providers are approved, and are there token budgets per team?
 
 ## Options
 
 | Need | Command |
 | --- | --- |
 | Only some modules | `python -m assess run --modules 01,02,03,06,07` |
+| Plan a move to v2 or Azure AI Gateway ([details](moving.md)) | `python -m assess report --out out --move-options` |
 | Rebuild the workbook without calling Azure | `python -m assess report --out out` |
 | Add Microsoft's AI view (`migrate-apim collect`, read-only) | `python -m assess run --migrate-apim <path-to>/tools/migrate-apim` |
 | Extra subscriptions where agents, apps and backends live | `consumerSubscriptions:` in `instances.yaml` |
@@ -55,9 +63,9 @@ read: ARM GET, Log Analytics queries, and (with the Foundry User role) reading F
 | Symptom | Cause |
 | --- | --- |
 | `Azure CLI token request failed` | Run `az login` (or `az login --tenant <tenant-id>`). |
-| `WARNING: not assessed`, or a score of `n/a` | The instance could not be read. Check its name, subscription ID, resource group and your roles. |
+| `WARNING: not assessed`, or *not read* in the Summary | The instance could not be read. Check its name, subscription ID, resource group and your roles. |
 | A module shows `skipped` with HTTP 403 | Missing role, see [access.md](access.md). The rest of the workbook is still valid. |
 | `05-usage` skipped: no workspace | No diagnostic setting with resource-specific tables. Add `logAnalyticsWorkspaceId` to the instance. |
 | Usage tables empty | Diagnostic settings need **resource-specific** tables, and Azure Monitor logging enabled for APIs (finding OBS-004). |
-| Consumers sheet lists "Not checked", or End to end lists blind spots | No Reader on the subscription, or no Foundry User role on the Foundry account. |
+| Coverage says that agents or apps could not be read | No Reader on the subscription, or no Foundry User role on the Foundry account. |
 | `pip install` fails behind a proxy | Use the organisation's package index: `pip install -r requirements.txt --index-url <url>`. |
