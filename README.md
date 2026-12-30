@@ -1,10 +1,18 @@
 # azure-apim-advisor
 
-Understand and assess an existing Azure API Management (APIM) gateway, end to end, before you decide what to change.
+Azure API Management (APIM) started as the front door for APIs. Today, many teams also use it as the gateway for their
+AI applications and agents: the same instance now serves REST APIs, AI models and MCP servers.
 
-Over time, a gateway collects APIs, AI models, MCP servers, policies and callers, and few people still see the whole
-picture. This toolkit reads your API Management instances, **on any tier**, shows how they are designed and
-used, and recommends what to improve, based on Microsoft guidance.
+That demand often grows faster than the design. New APIs, models, tools, keys and policies are added project by project,
+and soon it's hard to answer simple questions:
+
+- Who is calling our gateway?
+- Which APIs, AI models and MCP tools are behind it?
+- Is it secure, and are AI usage and cost under control?
+- What should we fix first?
+
+**This toolkit helps you answer them.** It reads your existing APIM instances, on any tier, shows how they are designed
+and used, and recommends improvements based on Microsoft guidance.
 
 > [!IMPORTANT]
 > Community accelerator, **not an official Microsoft tool**. Provided as-is, without support.
