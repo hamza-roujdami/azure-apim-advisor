@@ -1,4 +1,4 @@
-# azure-apim-advisor
+# Azure APIM Advisor
 
 Azure API Management (APIM) started as the front door for APIs. Today, many teams also use it as the gateway for their
 AI applications and agents: the same instance now serves REST APIs, AI models and MCP servers.
@@ -20,18 +20,6 @@ and used, and recommends improvements based on Microsoft guidance.
 
 **It is an assessment, not a migration tool.** It only reads from Azure and never changes anything. A move to another
 tier is one possible outcome, not the goal.
-
-## Which tiers it covers
-
-| Tier | What you get | Tested on a live instance |
-| --- | --- | --- |
-| **Classic:** Developer, Basic, Standard | Everything | Yes |
-| **Classic:** Premium | Everything | Not yet |
-| **v2:** Basic v2, Standard v2, Premium v2 | Everything, using the v2 capacity metrics. The v2 upgrade sheet doesn't apply | Not yet |
-| **Consumption** | Configuration, security, backends and AI checks. No real callers or traffic, because this tier can't send request logs to Log Analytics | Not yet |
-
-You can assess instances on different tiers in the same run. Tiers marked *Not yet* are tested with fictional data and
-built from the Microsoft documentation. If something looks wrong, please open an issue, without any real configuration in it.
 
 ## How it works
 
@@ -69,6 +57,7 @@ built from the Microsoft documentation. If something looks wrong, please open an
 | **Backends** | Backend objects and pools, API service URLs, URLs and calls inside policies, MCP tools, model deployments, and the hosts seen in the logs | API Management does not know the tools of an external MCP server. Backends outside the scanned subscriptions show as a host name |
 
 Real callers and backend traffic need gateway logs in Log Analytics. Without them, you see the configuration only.
+The Consumption tier can't send these logs.
 
 ### 2. Recommend: compare with Microsoft guidance
 
