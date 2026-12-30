@@ -33,14 +33,13 @@ PROVIDER_HOSTS = [
     ("api.groq.com", "Groq"),
     ("api.deepseek.com", "DeepSeek"),
     ("api.x.ai", "xAI"),
-    ("core42", "Core42 Compass"),
-    ("compass", "Core42 Compass"),
+    ("core42.ai", "Core42"),
 ]
 INFERENCE_ROUTES = re.compile(
     r"(chat/completions|/completions|/embeddings|/responses|/v1/messages|:generatecontent|/deployments/|/models/|/images/generations|/audio/)",
     re.IGNORECASE,
 )
-AI_NAMES = re.compile(r"(openai|llm|gpt|model|inference|foundry|chat|embedding|anthropic|claude|gemini|mistral|compass)", re.IGNORECASE)
+AI_NAMES = re.compile(r"(openai|llm|gpt|model|inference|foundry|chat|embedding|anthropic|claude|gemini|mistral)", re.IGNORECASE)
 
 
 def host_of(url: str) -> str:

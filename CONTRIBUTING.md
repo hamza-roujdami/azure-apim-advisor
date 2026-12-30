@@ -30,5 +30,5 @@ the appropriate authorization.
 - Add focused tests for behavior changes. Cite current Microsoft documentation for new or
   changed assessment rules, and describe limitations and unverified assumptions.
 - Review generated or AI-assisted code and ensure you have permission to contribute it.
-- Do not post sensitive details or suspected vulnerabilities in public issues. Contact the
-  repository owner privately to arrange a safe disclosure.
+- Do not post sensitive details or suspected vulnerabilities in public issues. See
+  [SECURITY.md](SECURITY.md).

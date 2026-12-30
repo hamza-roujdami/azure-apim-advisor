@@ -93,7 +93,7 @@ resource bePartner 'Microsoft.ApiManagement/service/backends@2025-09-01-preview'
   parent: apim
   name: 'partner-llm'
   properties: {
-    url: 'https://compass-llm.contoso.invalid/v1'
+    url: 'https://partner-llm.contoso.invalid/v1'
     protocol: 'http'
     credentials: { header: { 'api-key': [ fakeLiteralKey ] } }
   }

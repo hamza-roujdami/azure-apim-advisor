@@ -82,7 +82,7 @@ def instance(name: str, rg: str, env: str) -> dict[str, dict]:
                         "credentials": {"header": {"api-key": ["sk-contosofakekey1234567890abcdef" if dev else "{{chat-key}}"]}},
                     },
                 },
-                {"name": "partner-llm", "properties": {"url": "https://api.compass.example.com/v1"}},
+                {"name": "partner-llm", "properties": {"url": "https://partner-ai.contoso.example/v1"}},
             ]
         },
         f"{r}/namedValues": {

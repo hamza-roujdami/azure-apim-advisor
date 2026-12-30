@@ -21,6 +21,8 @@ instances:
   - {name: apim-contoso-dev, environment: dev, subscriptionId: 00000000-0000-0000-0000-000000000000, resourceGroup: rg-dev}
   - {name: apim-contoso-prod, environment: prod, subscriptionId: 00000000-0000-0000-0000-000000000000, resourceGroup: rg-prod}
 usageWindowDays: 7
+modelProviderHosts:
+  partner-ai: "Partner LLM"
 """
 
 if __name__ == "__main__":

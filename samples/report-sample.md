@@ -2,7 +2,7 @@
 
 > Community accelerator, not an official Microsoft tool. Provided as-is, without support. Validate findings against Microsoft Learn before acting.
 
-Run: 2026-12-30T08:42:17Z. Full detail is in **apim-assessment.xlsx**.
+Run: 2026-12-30T09:06:46Z. Full detail is in **apim-assessment.xlsx**.
 
 ## Your instances
 

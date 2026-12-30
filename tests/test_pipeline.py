@@ -18,7 +18,7 @@ instances:
   - {name: apim-contoso-prod, environment: prod, subscriptionId: 00000000-0000-0000-0000-000000000000, resourceGroup: rg-prod}
 usageWindowDays: 7
 modelProviderHosts:
-  compass: "Core42 Compass"
+  partner-ai: "Partner LLM"
 """
 
 
@@ -319,6 +319,7 @@ def test_redaction_and_detection():
 def test_provider_and_metering():
     assert provider_for("https://x.services.ai.azure.com/models") == "Microsoft Foundry"
     assert provider_for("https://10.1.2.3/v1", {"10.1.2.3": "Partner LLM"}) == "Partner LLM"
+    assert provider_for("https://compass.contoso.example/v1") == ""  # an ordinary word in a host is not a provider
     assert (
         metering_basis('<llm-token-limit counter-key="@(((Jwt)context.Variables[&quot;jwt&quot;]).Claims[&quot;appid&quot;])" />')
         == "callerIdentity"

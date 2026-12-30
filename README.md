@@ -123,6 +123,7 @@ Your assistant sends what it reads to its AI service. Use one that your organiza
 ## Contributing and license
 
 Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Never post real configuration or reports in an issue.
+To report a security problem, see [SECURITY.md](SECURITY.md).
 
 [MIT license](LICENSE). The lab's hosted agent is based on a Microsoft Foundry sample, also under the
 [MIT license](lab/agents/hosted/orders-hosted-agent/LICENSE).
