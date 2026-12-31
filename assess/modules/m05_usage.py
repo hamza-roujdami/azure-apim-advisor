@@ -97,7 +97,7 @@ def run(az: ReadOnlyAzure, inst, inventory: dict, window_days: int) -> dict:
     # Metrics (Monitoring Reader). Each tier family has its own capacity metrics.
     family = tiers.family(inventory.get("sku"))
     metrics = {}
-    load: list[dict] = []
+    load: dict[str, dict] = {}
     for name in [*tiers.CAPACITY_METRICS.get(family, ["Capacity"]), "Requests"]:
         try:
             m = az.get(
@@ -117,12 +117,11 @@ def run(az: ReadOnlyAzure, inst, inventory: dict, window_days: int) -> dict:
         if name == "Requests":
             metrics[name] = {"total": sum(p.get("total") or 0 for p in pts)}
             continue
-        avgs = [p["average"] for p in pts if p.get("average") is not None]
-        if avgs:
-            # Busiest hour by average: Microsoft advises against using short "Maximum" spikes for scaling decisions.
-            load.append({"metric": name, "avg": round(sum(avgs) / len(avgs), 1), "peak": round(max(avgs), 1)})
-    if load:
-        metrics["Capacity"] = max(load, key=lambda x: x["peak"])
+        # Busiest hour by average: Microsoft advises against using short "Maximum" spikes for scaling decisions.
+        load[name] = {p.get("timeStamp") or n: p["average"] for n, p in enumerate(pts) if p.get("average") is not None}
+    busiest = _busiest(load, inventory.get("createdAt") or "")
+    if busiest:
+        metrics["Capacity"] = busiest
     if metrics:
         data["metrics"] = metrics
 
@@ -149,6 +148,23 @@ def run(az: ReadOnlyAzure, inst, inventory: dict, window_days: int) -> dict:
     if not data["queries"] and "metrics" not in data:
         raise Skip("; ".join(f"{k}: {v}" for k, v in data["errors"].items()))
     return {"data": data, "findings": _findings(inst, data, inventory.get("capacity") or 0)}
+
+
+def _busiest(load: dict[str, dict], created: str) -> dict | None:
+    """The metric with the highest hourly average.
+
+    On v2 tiers, Azure reports memory as 100% for hours before the gateway was deployed. CPU has no value then,
+    so only full hours after creation where every metric reports are used.
+    """
+    series = [s for s in load.values() if s]
+    hours = set.intersection(*(set(s) for s in series)) if series else set()
+    hours = {h for h in hours if not isinstance(h, str) or h[:13] > created[:13]}
+    found = []
+    for name, s in load.items():
+        values = [s[h] for h in hours if h in s]
+        if values:
+            found.append({"metric": name, "avg": round(sum(values) / len(values), 1), "peak": round(max(values), 1)})
+    return max(found, key=lambda x: x["peak"], default=None)
 
 
 def old_tls(version: str | None) -> bool:

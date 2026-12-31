@@ -451,7 +451,9 @@ def _instances(wb, model):
                 "Legacy TLS enabled": d.get("legacyProtocols") or "none",
                 "Next certificate to expire": _next_expiry(d, cfg),
                 "Admin role assignments": admin_text(d["adminRoles"]) or "none" if d.get("adminRoles") is not None else "unknown",
-                "Direct management API": {True: "on", False: "off"}.get(d.get("directManagementApi"), "unknown"),
+                "Direct management API": "not in this tier"
+                if tiers.family(d.get("sku")) in ("v2", "consumption")
+                else {True: "on", False: "off"}.get(d.get("directManagementApi"), "unknown"),
                 "Logs sent (diagnostic settings)": bool(d.get("diagnosticSettings")),
                 "Defender for APIs": d.get("defenderForApis"),
                 "APIs": c.get("apis"),

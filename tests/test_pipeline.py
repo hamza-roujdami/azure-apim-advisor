@@ -419,6 +419,7 @@ def test_v2_instance_is_not_told_to_move_to_v2(tmp_path, monkeypatch):
         tmp_path, monkeypatch, "StandardV2", capacity=2, load={"CpuPercent_Gateway": 20, "MemoryPercent_Gateway": 81}
     )
     assert "Capacity" not in asked  # always 0 on v2
+    assert "SEC-025" not in found  # v2 has no minimum API version setting
     assert "MemoryPercent_Gateway: 81" in found["USE-002"]["evidence"]
     assert "REL-003" not in found and "lists no zones" in found["REL-002"]["evidence"]  # zones may be automatic
     assert not {r for r in found if r.startswith("RDY-") and not r.startswith("RDY-AIGW")}
@@ -615,3 +616,29 @@ def test_unreadable_settings_are_blind_spots_not_findings(tmp_path, monkeypatch)
     assert cli.main(["run", "--config", str(tmp_path / "i.yaml"), "--out", str(tmp_path / "out")]) == 0
     assert {"OBS-006", "REL-005", "SEC-023", "SEC-024"}.isdisjoint(rule_ids(tmp_path / "out", "apim-contoso-prod"))
     assert "autoscale settings" in (tmp_path / "out" / "report.md").read_text()
+
+
+def test_memory_reported_before_the_gateway_ran_is_ignored():
+    from assess.modules.m05_usage import _busiest
+
+    hours = [f"2026-12-31T{h:02}:00:00Z" for h in range(6, 11)]
+    memory = dict(zip(hours, (100, 100, 70, 20, 25), strict=True))  # created at 08:26: the 08:00 value is a mix
+    cpu = dict(zip(hours[2:], (3, 5, 2), strict=True))
+    load = {"MemoryPercent_Gateway": memory, "CpuPercent_Gateway": cpu}
+    assert _busiest(load, "2026-12-31T08:26:00Z") == {"metric": "MemoryPercent_Gateway", "avg": 22.5, "peak": 25}
+    assert _busiest(load, "2026-12-31T10:05:00Z") is None  # too new to judge
+
+
+def test_logs_without_tls_versions_are_a_blind_spot(tmp_path, monkeypatch):
+    class NoTls(FakeAzure):
+        def kql(self, customer_id, query, timespan):
+            if "by ClientTlsVersion" in query:
+                return [{"ClientTlsVersion": "", "requests": 9, "callers": 1}]
+            return super().kql(customer_id, query, timespan)
+
+    FakeAzure.data = all_fixtures()
+    monkeypatch.setattr(cli, "ReadOnlyAzure", NoTls)
+    (tmp_path / "i.yaml").write_text(CONFIG)
+    assert cli.main(["run", "--config", str(tmp_path / "i.yaml"), "--out", str(tmp_path / "out")]) == 0
+    assert "USE-004" not in rule_ids(tmp_path / "out", "apim-contoso-prod")
+    assert "don't say which TLS version" in (tmp_path / "out" / "report.md").read_text()

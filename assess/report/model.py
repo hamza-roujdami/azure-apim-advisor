@@ -346,6 +346,15 @@ def blind_spots(model: dict) -> list[tuple[str, str, str]]:
                     "Shorten usageWindowDays, or review the rest in Log Analytics.",
                 )
             )
+        tls = queries.get("tlsVersions") or []
+        if tls and not any(x.get("ClientTlsVersion") for x in tls):
+            out.append(
+                (
+                    name,
+                    "The gateway logs don't say which TLS version callers use.",
+                    "Before you turn off old TLS versions, ask the API owners or test with the main callers.",
+                )
+            )
         calls = [t for t in traffic if t["instance"] == name]
         unknown = [t for t in calls if t["attributedTo"] == "Unknown"]
         if unknown:

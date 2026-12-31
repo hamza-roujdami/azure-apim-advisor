@@ -153,6 +153,7 @@ def run(az: ReadOnlyAzure, inst) -> dict:
         "additionalLocations": [a.get("location") for a in p.get("additionalLocations") or []],
         "platformVersion": p.get("platformVersion"),
         "provisioningState": p.get("provisioningState"),
+        "createdAt": p.get("createdAtUtc") or "",
         "vnetType": p.get("virtualNetworkType") or "None",
         "subnet": subnet,
         "publicNetworkAccess": p.get("publicNetworkAccess") or "Enabled",
@@ -206,6 +207,11 @@ def admin_text(admins: dict, kind: str = "") -> str:
     return ", ".join(f"{n} {role}" for role, n in counts.items() if n)
 
 
+def kinds_text(kinds: dict[str, int]) -> str:
+    names = {"User": "user", "Group": "group", "ServicePrincipal": "app or service"}
+    return ", ".join(f"{n} {names.get(k, k)}" for k, n in sorted(kinds.items()))
+
+
 def _findings(inst, d: dict) -> list[dict]:
     f = []
     prod = inst.environment == "prod"
@@ -247,12 +253,17 @@ def _findings(inst, d: dict) -> list[dict]:
         f.append(finding("OBS-006", inst, "No enabled metric or log alert rule watches this instance."))
     if d["directManagementApi"]:
         f.append(finding("SEC-022", inst, "The direct management API is enabled."))
-    if not d["minApiVersion"] or d["minApiVersion"] < MIN_API_VERSION:
+    # v2 tiers do not have this setting: Azure accepts the update and ignores it.
+    if d["tierFamily"] != "v2" and d["minApiVersion"] < MIN_API_VERSION:
         f.append(finding("SEC-025", inst, f"Minimum API version: {d['minApiVersion'] or 'not set'}."))
     admins = d["adminRoles"] or {}
     owners, users = sum(admins.get("Owner", {}).values()), sum(kinds.get("User", 0) for kinds in admins.values())
     if owners > 3:
-        f.append(finding("SEC-023", inst, f"{owners} Owner assignments reach this instance, inherited ones included."))
+        f.append(
+            finding(
+                "SEC-023", inst, f"{owners} Owner assignments reach this instance, inherited ones included ({kinds_text(admins['Owner'])})."
+            )
+        )
     if users:
         f.append(finding("SEC-024", inst, f"{users} admin role assignment(s) go to individual users: {admin_text(admins, 'User')}."))
     return f
