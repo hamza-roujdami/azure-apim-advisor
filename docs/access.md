@@ -42,8 +42,9 @@ The output stays where the tool runs until someone downloads it.
 
 ## Status
 
-Validated on 29 December 2026, and again on 31 December with workspaces, alerts, autoscale and admin roles, with an identity that had only **Reader** on the subscription and **Log Analytics Reader**
-on the workspace: every module ran and gave the same findings as an owner account, except agent details. Adding
+Validated on 29 December 2026, and again on 31 December with workspaces, alerts, autoscale and admin roles. The identity
+had only **Reader** on the subscription and **Log Analytics Reader** on the workspace: every module ran and gave the same
+findings as an owner account, except agent details. Adding
 **Foundry User** on the Foundry account closed that gap. Azure refused a write and a key read with this identity.
 
 A new role can take several minutes to work. If every check says *not read* right after you got access, wait and sign in again.

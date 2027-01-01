@@ -66,7 +66,8 @@ What the larger lab of 29 December contained:
 
 **Not tested live:** Standard v2, Premium and Premium v2 (multi-region, VNet), AI models and MCP servers on v2, separate
 workspace gateways, custom domain certificates, AKS, Application Gateway, Functions, private endpoints, and large
-instances with hundreds of APIs. These are tested with fictional data. Foundry hosted agents were tested on 22 December.
+instances with hundreds of APIs. Most of these are covered by tests with fictional data, but separate workspace gateways
+and very large instances are not. Foundry hosted agents were tested on 22 December.
 
 **Good to know:** on Basic v2, the gateway logs did not record the TLS version of callers. The report says so when that happens.
 
