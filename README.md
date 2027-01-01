@@ -95,8 +95,8 @@ More options and troubleshooting: [docs/runbook.md](docs/runbook.md).
 - **You need gateway logs in Log Analytics** to see real callers and traffic. Without them, you see the configuration only.
   The Consumption tier can't send these logs.
 - **Some callers are marked *likely*.** Apps on App Service, Functions and AKS can share IP addresses. Confirm them with their owners.
-- **Tested live** on Developer, Basic and Standard. Premium, the v2 tiers, Consumption and workspaces are tested with fictional
-  data only.
+- **Tested live** on Developer, Basic, Standard, Basic v2 and Consumption. Standard v2, Premium and Premium v2 are tested with
+  fictional data only.
 - **It reads settings and logs, not code.** It doesn't test your backends, your load limits or your recovery plan.
 
 More in [docs/how-it-works.md](docs/how-it-works.md).

@@ -42,21 +42,21 @@ The Consumption tier can't send these logs.
 
 ## How it was tested
 
-On 29 December 2026 with version 0.3.0, against three live **classic** instances in our lab: Dev (Developer), UAT (Basic)
-and Prod (Standard). Version 0.4.0 added the other tiers and is tested with fictional data.
-Version 0.5.0 made the workbook shorter, and was checked by rebuilding it from the data of the same live run.
-Version 0.6.0 added 22 checks and workspaces. They are tested with fictional data, and the API and policy checks also
-with the saved data of that run. **Not run live yet:** workspaces, alert rules, autoscale, admin roles, certificates,
-the direct management API setting and TLS versions in the logs.
+Two live runs, in our own lab:
+
+| Run | Instances | What it covered |
+| --- | --- | --- |
+| 29 December 2026, version 0.3.0 | Developer, Basic and Standard | AI models, MCP servers, agents, and callers of many kinds |
+| 31 December 2026, version 0.6.1 | Basic v2, Consumption and Developer | The checks added in 0.6, a workspace, alerts, autoscale and admin roles |
 
 | What | Result |
 | --- | --- |
-| Full run on the three instances | All expected findings, in about 4 minutes |
+| Findings | Compared with the known state of the lab. The problems found were fixed and the run was repeated |
 | End to end view | Callers and backends compared with the raw gateway logs |
-| **Reader roles only**, on a clean Linux machine with a fresh clone | Same results. Agent details also need the Foundry User role |
-| Secrets | 72 real lab keys and 4 planted secrets: none found in the output |
+| **Reader roles only**, on a clean Linux machine with a fresh clone | Same findings as an owner account, in both runs. Agent details also need the Foundry User role |
+| Secrets | Real lab keys and planted secrets (76, then 17): none found in the output |
 
-What the lab contained:
+What the larger lab of 29 December contained:
 
 - **Consumers:** Foundry prompt agents, Container Apps with managed identity or a key, an App Service, a VM with its own
   public IP, a VM behind a NAT gateway, and an agent that bypasses the gateway.
@@ -64,15 +64,18 @@ What the lab contained:
   servers (built from REST APIs, and external).
 - **Setup:** well-protected, partly protected and unprotected APIs, with weak settings added on purpose.
 
-**Not tested live:** the v2 tiers, Consumption, Premium (multi-region, VNet), AKS, Application Gateway, Functions,
-private endpoints, and large instances with hundreds of APIs. Foundry hosted agents were tested on 22 December, not in this run.
+**Not tested live:** Standard v2, Premium and Premium v2 (multi-region, VNet), AI models and MCP servers on v2, separate
+workspace gateways, custom domain certificates, AKS, Application Gateway, Functions, private endpoints, and large
+instances with hundreds of APIs. These are tested with fictional data. Foundry hosted agents were tested on 22 December.
 
-You can deploy the same lab in your own subscription: see [`lab/`](../lab/README.md). It creates Azure resources and costs money.
+**Good to know:** on Basic v2, the gateway logs did not record the TLS version of callers. The report says so when that happens.
+
+You can deploy the larger lab in your own subscription: see [`lab/`](../lab/README.md). It creates Azure resources and costs money.
 
 ## Planned
 
 - AI design review: a prioritized plan from the assessment, with evidence and Learn links
-- Live test on the v2 tiers, Consumption, Premium, AKS and Application Gateway
+- Live test on Standard v2, Premium, AKS and Application Gateway
 - Read Application Insights, to see callers on Consumption
 - Carry owner and status forward between runs
 - Cost comparison per target from public Azure retail prices
